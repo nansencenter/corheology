@@ -47,9 +47,9 @@
       <input id="dt" type="number" value="900" min="10" max="7200" step="10">
       <label for="steps-per-frame">Time steps per screen update</label>
       <input id="steps-per-frame" type="number" value="4" min="1" max="200" step="1">
-      <label for="max-pile">Free drift: thickest pile-up, m</label>
+      <label for="max-pile">Free drift: largest slab thickness from pile-up, m</label>
       <input id="max-pile" type="number" value="20" min="2" max="100" step="1">
-      <p class="hint">Without internal stress nothing stops ice squeezing into the coast. A node stops when moving it would make the ice in a triangle thicker than this.</p>
+      <p class="hint">Without internal stress nothing stops ice squeezing into the coast. A node stops when moving it would make the slab thickness (effective thickness / concentration) in a triangle larger than this.</p>
     </section>
     <section class="tab" id="tab-forcing" hidden>
       <label for="wind-speed">Wind speed, m/s</label>
@@ -93,13 +93,13 @@
       <p class="hint">Collapse, split, flip and trim act on a few triangles at a time; ice area and volume are moved to the new triangles exactly (polygon overlap). Land nodes never move.</p>
       <h2>Initial ice</h2>
       <p class="hint" id="init-source"></p>
-      <label for="h-min">Minimum ice thickness where SIC &gt; 0, m</label>
+      <label for="h-min">Minimum slab thickness where SIC &gt; 0, m</label>
       <input id="h-min" type="number" value="0.1" min="0" max="2" step="0.05">
     </section>
     <section class="tab" id="tab-display" hidden>
       <label for="field">Ice field</label>
       <select id="field">
-        <option value="thickness">Ice thickness</option>
+        <option value="effective">Effective thickness</option>
         <option value="concentration">Concentration</option>
         <option value="speed">Drift speed</option>
         <option value="none">None</option>

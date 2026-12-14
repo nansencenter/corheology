@@ -2,11 +2,10 @@
 //
 // Each triangle is sampled at 7 points (centroid, 3 points towards the
 // corners, 3 edge midpoints) and averaged over the points that fall on water.
-//   c = mean SIC / 100; below 1 % the triangle starts as open water.
-//   h = c × ice thickness, where ice thickness is the mean SIT over samples
-//       with SIT > 0, and at least `hMin` (SIC may see thin ice that the
-//       thickness product reports as 0).
-// h is the effective thickness (ice volume per unit area), as in neXtSIM.
+//   c = mean SIC / 100 (concentration); below 1 % the triangle starts as open water.
+//   h = c × slab thickness (effective thickness = ice volume per unit area).
+//       SIT is slab thickness: the mean over samples with SIT > 0, and at
+//       least `hMin` (SIC may see thin ice that the thickness product reports as 0).
 
 import { LAND } from '../geo/grid.js';
 

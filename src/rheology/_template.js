@@ -32,8 +32,8 @@ export default {
 
   // Called every time step. ctx holds, per element (length ne):
   //   exx, eyy, exy   strain rate, 1/s
-  //   h               effective ice thickness (volume per area), m
-  //   c               concentration, 0..1
+  //   h               effective thickness = ice volume per unit area, m
+  //   c               concentration, 0..1   (slab thickness is h / c)
   //   area            element area, m²
   // and also: ne, dt (s), p (parameter values by name), state (from createState).
   // Write the vertically averaged stress (Pa) into ctx.sxx, ctx.syy, ctx.sxy.

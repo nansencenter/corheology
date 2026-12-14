@@ -1,5 +1,12 @@
 // Lagrangian sea-ice model: the mesh nodes move with the ice.
 //
+// Notation, used throughout the code:
+//   c   ice concentration, 0..1 (per triangle)
+//   h   effective thickness = ice volume per unit area, m (per triangle);
+//       h × area is the ice volume, which the model conserves
+//   h / c   slab thickness: thickness of the ice itself, m
+//   u, v    velocity of the nodes, m/s
+//
 // One time step:
 //   1. geometry of the current mesh (areas, shape-function gradients)
 //   2. strain rate -> rheology -> stress -> nodal internal force   (numerics + rheology)
@@ -190,10 +197,10 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
 
   function stats() {
     const { g, c, h, u, v } = s;
-    let area = 0, volume = 0, hmax = 0, vmax = 0, vsum = 0;
+    let area = 0, volume = 0, hmax = 0, vmax = 0, vsum = 0;   // hmax: largest effective thickness
     for (let e = 0; e < c.length; e++) {
       area += c[e] * g.area[e]; volume += h[e] * g.area[e];
-      if (c[e] > 0) hmax = Math.max(hmax, h[e] / c[e]);
+      hmax = Math.max(hmax, h[e]);
     }
     for (let i = 0; i < u.length; i++) {
       const sp = Math.hypot(u[i], v[i]); vmax = Math.max(vmax, sp); vsum += sp;

@@ -33,7 +33,8 @@ export function strainRate(u, v, tri, g, exx, eyy, exy) {
   }
 }
 
-// Nodal internal force from element stress: F = -∫ h σ · ∇N dA  (N per node).
+// Nodal internal force from element stress: F = -∫ h σ · ∇N dA  (N per node),
+// with h the effective thickness (ice volume per unit area).
 // Adds into fx, fy.
 export function internalForce(tri, g, h, sxx, syy, sxy, fx, fy) {
   const ne = tri.length / 3;

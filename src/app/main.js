@@ -153,7 +153,7 @@ function show(state, s) {
     ['Ice area', fmt(s.area / 1e12, 'million km²', 2)],
     ['Ice volume', fmt(s.volume / 1e12, 'thousand km³', 2)],
     ['Left through open boundary', fmt(s.exported.volume / 1e9, 'km³')],
-    ['Thickest ice', fmt(s.hmax, 'm', 1)],
+    ['Largest effective thickness', fmt(s.hmax, 'm', 1)],
     ['Drift speed mean / max', `${fmt(s.vmean, '', 2)} / ${fmt(s.vmax, 'm/s', 2)}`],
     ['Nodes / triangles', `${fmt(s.nodes)} / ${fmt(s.triangles)}`],
     ['Remeshing: collapses', fmt(s.remeshing.collapses)],

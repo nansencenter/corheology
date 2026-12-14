@@ -15,7 +15,7 @@ export function createMap(canvas) {
   const ctx = canvas.getContext('2d');
   let grid, domain, coast, mesh, model, sicImage, maskImage;
   const layers = {
-    sic: false, domain: true, field: 'thickness', mesh: true, arrows: true,
+    sic: false, domain: true, field: 'effective', mesh: true, arrows: true,
     boundary: true, graticule: true,
   };
   const view = { cx: 0, cy: 0, scale: 1 }; // metres -> CSS px
@@ -279,9 +279,13 @@ const nodeMean = (m, e, f) => {
   const t = m.tri;
   return (f(t[3 * e]) + f(t[3 * e + 1]) + f(t[3 * e + 2])) / 3;
 };
+// Fields drawn on triangles. Notation (as in the whole model):
+//   c  concentration, 0..1
+//   h  effective thickness = ice volume per unit area, m
+//   slab thickness (thickness of the ice itself) = h / c
 export const FIELDS = {
-  thickness: { label: 'Ice thickness, m', min: 0, max: 5, ticks: [0, 1, 2, 3, 4, 5], cmap: ICE,
-    value: (m, e) => m.h[e] / m.c[e] },
+  effective: { label: 'Effective thickness, m', min: 0, max: 5, ticks: [0, 1, 2, 3, 4, 5], cmap: ICE,
+    value: (m, e) => m.h[e] },
   concentration: { label: 'Concentration', min: 0, max: 1, ticks: [0, 0.5, 1], cmap: ICE,
     value: (m, e) => m.c[e] },
   speed: { label: 'Drift speed, m/s', min: 0, max: 0.3, ticks: [0, 0.1, 0.2, 0.3], cmap: HOT,

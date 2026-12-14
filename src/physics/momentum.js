@@ -6,6 +6,7 @@
 //   τ_water = ρ_w C_w |U_w − u| (U_w − u)           water drag, ocean at rest (U_w = 0)
 //   f       = 2 Ω sin(latitude)                      Coriolis parameter
 //   m       = ρ_i h × area,  A = c × area            (lumped onto nodes)
+//   h: effective thickness (ice volume per unit area), c: concentration
 //
 // No sea-surface tilt, no landfast-ice grounding. Water drag and Coriolis are
 // treated implicitly (drag linearised around the old velocity), so the update

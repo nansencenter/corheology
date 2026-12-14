@@ -50,6 +50,17 @@ code, try a new sea-ice rheology, and propose it through a pull request.
 - **Not yet included.** Thermodynamics, ocean currents and realistic atmospheric
   forcing will come later.
 
+## Notation
+
+| Symbol | In the code | Meaning |
+|---|---|---|
+| A | `c` | ice concentration, 0–1 |
+| h | `h` | effective thickness: ice volume per unit area, m (conserved as h × area) |
+| H = h / A | `h / c` | slab thickness: thickness of the ice itself, m |
+
+The map shows the effective thickness. The CS2SMOS input is slab thickness and
+is converted to h = A × H when the model starts.
+
 ## Code layout
 
 The code is split into blocks that can be changed independently:

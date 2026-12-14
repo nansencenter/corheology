@@ -18,15 +18,26 @@ body {
   position: absolute; z-index: 1; margin: 0; font-size: 13px;
   background: rgba(4, 16, 26, .7); padding: 6px 10px; border-radius: 4px;
 }
-#key { top: 12px; left: 12px; display: grid; gap: 2px; }
+/* legend and statistics stacked in the top-left corner */
+#overlays-left {
+  position: absolute; z-index: 1; top: 12px; left: 12px;
+  display: flex; flex-direction: column; align-items: flex-start; gap: 8px;
+}
+#overlays-left > * { position: static; }
+#key { display: grid; gap: 2px; }
 #key i { display: inline-block; width: 22px; margin-right: 8px; vertical-align: middle; border-top: 3px solid; }
 #key .closed { border-color: #f08a4b; }
 #key .open { border-color: #4fd2ff; border-top-style: dashed; }
+/* overlays fold into a small labelled chip when clicked */
+.overlay { cursor: pointer; }
+#map-pane .overlay.collapsed { display: block; font-size: 0; padding: 4px 10px; max-width: none; }
+#map-pane .overlay.collapsed > * { display: none; }
+#map-pane .overlay.collapsed::before { content: attr(data-label) " \25B8"; font-size: 12px; opacity: .85; }
 #probe { top: 12px; right: 12px; font-variant-numeric: tabular-nums; }
 #probe:empty { display: none; }
 #credit { bottom: 12px; left: 12px; max-width: calc(100% - 300px); }
 #run-stats {
-  top: 76px; left: 12px; display: grid; grid-template-columns: auto auto; gap: 0 12px;
+  display: grid; grid-template-columns: auto auto; gap: 0 12px;
   font-variant-numeric: tabular-nums;
 }
 #run-stats:empty { display: none; }

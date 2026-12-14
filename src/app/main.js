@@ -195,6 +195,25 @@ function showPanel(show) {
   t.innerHTML = show ? '&rsaquo;' : '&lsaquo;';
   try { localStorage.setItem('corheology.panel', show ? 'shown' : 'hidden'); } catch { /* private mode */ }
 }
+// map overlays (legend, statistics, data sources) fold away on click; remembered
+const OVERLAYS = ['key', 'run-stats', 'credit'];
+let folded = [];
+try { folded = JSON.parse(localStorage.getItem('corheology.folded') ?? '[]'); } catch { /* private mode */ }
+for (const id of OVERLAYS) {
+  const el = $(id);
+  const set = f => {
+    el.classList.toggle('collapsed', f);
+    el.title = f ? `Show ${el.dataset.label.toLowerCase()}` : `Hide ${el.dataset.label.toLowerCase()}`;
+  };
+  set(folded.includes(id));
+  el.addEventListener('click', () => {
+    const f = !el.classList.contains('collapsed');
+    set(f);
+    folded = OVERLAYS.filter(k => $(k).classList.contains('collapsed'));
+    try { localStorage.setItem('corheology.folded', JSON.stringify(folded)); } catch { /* private mode */ }
+  });
+}
+
 $('panel-toggle').addEventListener('click', () => showPanel(document.body.classList.contains('panel-hidden')));
 try { if (localStorage.getItem('corheology.panel') === 'hidden') showPanel(false); } catch { /* private mode */ }
 for (const [id, layer] of [['show-sic', 'sic'], ['show-domain', 'domain'], ['show-arrows', 'arrows'],

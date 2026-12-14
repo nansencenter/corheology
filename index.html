@@ -10,13 +10,15 @@
   <main id="map-pane">
     <canvas id="map" aria-label="Arctic map with sea-ice concentration and model domain"></canvas>
     <p id="map-note">Loading sea-ice concentration…</p>
-    <div id="key">
-      <span><i class="closed"></i>Closed boundary (land)</span>
-      <span><i class="open"></i>Open boundary (water)</span>
-    </div>
     <output id="probe"></output>
-    <dl id="run-stats"></dl>
-    <p id="credit"></p>
+    <div id="overlays-left">
+      <div id="key" class="overlay" data-label="Legend">
+        <span><i class="closed"></i>Closed boundary (land)</span>
+        <span><i class="open"></i>Open boundary (water)</span>
+      </div>
+      <dl id="run-stats" class="overlay" data-label="Statistics"></dl>
+    </div>
+    <p id="credit" class="overlay" data-label="Data sources"></p>
     <button id="panel-toggle" type="button" aria-controls="panel" aria-expanded="true"
       title="Hide the control panel">&rsaquo;</button>
   </main>
@@ -118,7 +120,7 @@
       <label class="check"><input type="checkbox" id="show-mesh" checked> Mesh</label>
       <label class="check"><input type="checkbox" id="show-boundary" checked> Domain boundary</label>
       <label class="check"><input type="checkbox" id="show-graticule" checked> Latitude and longitude lines</label>
-      <p class="hint">Map: scroll or pinch to zoom, drag to pan, double-click to reset.</p>
+      <p class="hint">Map: scroll or pinch to zoom, drag to pan, double-click to reset. Click the legend, statistics or data-sources box to fold it away; click again to open it.</p>
       <button id="reset-view" type="button">Reset view</button>
     </section>
 

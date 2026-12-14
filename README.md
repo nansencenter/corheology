@@ -22,6 +22,12 @@ code, try a new sea-ice rheology, and propose it through a pull request.
   Planned rheologies:
   1. Free drift (no internal stress)
   2. BBM, Brittle Bingham–Maxwell, as in neXtSIM v2
+- **Domain.** Built from a satellite sea-ice concentration (SIC) map: water
+  within 100 km of ice (SIC > 0) and north of 65°N, keeping the largest
+  connected region. Where the domain meets land the boundary is **closed**:
+  ice cannot pass and piles up against it. Where it meets water the boundary is
+  **open**: ice leaves the domain and disappears. The threshold, margin and
+  latitude can be changed in the Mesh tab.
 - **Forcing.** A spatially uniform, constant wind. You set its speed and direction
   in the control panel.
 - **Remeshing.** Triangles with edges that are too short or shapes that are too
@@ -45,8 +51,9 @@ src/
   physics/    momentum equation, wind, water drag, Coriolis
   rheology/   one file per rheology, plus a registry
   render/     drawing on the map
-data/         coastline
-tests/        checks that run in Node
+data/         sea-ice concentration grid (JSON, converted from NetCDF)
+tools/        data preparation scripts
+tests/        checks that run in Node: node --test tests/
 ```
 
 ## Run it locally
@@ -61,9 +68,28 @@ python3 -m http.server 8000
 
 ## Status
 
-Stage 0 is complete: the repository skeleton and the page layout. The model
-itself is not implemented yet. Upcoming stages: map and coastline, mesh,
-momentum equation with free drift, remeshing, BBM, contributor tools.
+Done:
+- Stage 0: repository skeleton and page layout.
+- Stage 1: Arctic map from the SIC grid, coastline, model domain with closed
+  (land) and open (water) boundaries.
+
+Next: the triangular mesh, then the momentum equation with free drift,
+remeshing, BBM and contributor tools.
+
+## Data
+
+Sea-ice concentration for 15 March 1998 from the EUMETSAT OSI SAF climate data
+record v3 (OSI-450-a, doi:10.15770/EUM_SAF_OSI_0013), 25 km EASE2 grid.
+Copyright EUMETSAT.
+
+To use another date, download the file from https://osi-saf.eumetsat.int/products/osi-450-a
+and convert it (needs `ncdump` from the NetCDF tools):
+
+```sh
+node tools/sic_to_json.mjs ice_conc_nh_ease2-250_cdr-v3p0_YYYYMMDD1200.nc data/sic_YYYYMMDD.json
+```
+
+Then set `SIC_FILE` in `src/app/main.js`.
 
 ## Contributing
 

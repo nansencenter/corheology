@@ -1,0 +1,2 @@
+# raw input data; the browser uses the converted JSON in data/
+*.nc

@@ -3,16 +3,30 @@ html, body { height: 100%; margin: 0; }
 body {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 340px;
+  grid-template-rows: 100%;
+  overflow: hidden;
   font: 15px/1.5 system-ui, sans-serif;
   background: #0b2233;
   color: #e8f0f5;
 }
 #map-pane { position: relative; display: grid; place-items: center; }
 #map { position: absolute; inset: 0; width: 100%; height: 100%; }
-#map-note { opacity: .6; }
+#map-note { opacity: .6; z-index: 1; }
+#map-note:empty { display: none; }
+#key, #probe, #credit {
+  position: absolute; z-index: 1; margin: 0; font-size: 13px;
+  background: rgba(4, 16, 26, .7); padding: 6px 10px; border-radius: 4px;
+}
+#key { top: 12px; left: 12px; display: grid; gap: 2px; }
+#key i { display: inline-block; width: 22px; margin-right: 8px; vertical-align: middle; border-top: 3px solid; }
+#key .closed { border-color: #f08a4b; }
+#key .open { border-color: #4fd2ff; border-top-style: dashed; }
+#probe { top: 12px; right: 12px; font-variant-numeric: tabular-nums; }
+#probe:empty { display: none; }
+#credit { bottom: 12px; left: 12px; }
 
 #panel {
-  display: flex; flex-direction: column;
+  display: flex; flex-direction: column; overflow: hidden;
   background: #f4f7f9; color: #14222c;
   border-left: 1px solid #c9d5dd;
 }
@@ -27,10 +41,17 @@ body {
 }
 #tabs button[aria-selected="true"] { color: #0b2233; border-bottom-color: #1677b5; font-weight: 600; }
 
+.tab[hidden] { display: none; }
 .tab { flex: 1; overflow-y: auto; padding: 16px; display: grid; gap: 6px; align-content: start; }
 .tab label { font-size: 13px; color: #4a5c68; }
 .tab input, .tab select { font: inherit; padding: 6px 8px; border: 1px solid #c9d5dd; border-radius: 4px; }
 .hint { color: #6b7d88; font-size: 13px; margin: 0; }
+.tab h2 { font-size: 15px; margin: 0; }
+.tab input[type="number"] { width: 8em; }
+.tab label.check { display: flex; gap: 8px; align-items: center; font-size: 15px; color: inherit; padding: 4px 0; }
+#domain-stats { display: grid; grid-template-columns: auto auto; gap: 2px 12px; margin: 12px 0 4px; font-size: 13px; }
+#domain-stats dt { color: #4a5c68; }
+#domain-stats dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
 
 #controls {
   display: flex; gap: 8px; align-items: center;
@@ -45,6 +66,6 @@ body {
 #controls button:disabled { opacity: .4; cursor: default; }
 
 @media (max-width: 720px) {
-  body { grid-template-columns: 1fr; grid-template-rows: 55vh auto; }
+  body { grid-template-columns: 1fr; grid-template-rows: 55% 45%; }
   #panel { border-left: 0; }
 }

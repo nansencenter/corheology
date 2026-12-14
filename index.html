@@ -8,8 +8,14 @@
 </head>
 <body>
   <main id="map-pane">
-    <canvas id="map" aria-label="Arctic map"></canvas>
-    <p id="map-note">Arctic map will appear here (stage 1).</p>
+    <canvas id="map" aria-label="Arctic map with sea-ice concentration and model domain"></canvas>
+    <p id="map-note">Loading sea-ice concentration…</p>
+    <div id="key">
+      <span><i class="closed"></i>Closed boundary (land)</span>
+      <span><i class="open"></i>Open boundary (water)</span>
+    </div>
+    <output id="probe"></output>
+    <p id="credit"></p>
   </main>
 
   <aside id="panel">
@@ -44,10 +50,22 @@
       <input id="wind-dir" type="number" value="0" min="0" max="359" step="5">
     </section>
     <section class="tab" id="tab-mesh" hidden>
-      <p class="hint">Resolution and remeshing thresholds.</p>
+      <h2>Model domain</h2>
+      <p class="hint">Water where SIC is above the threshold, plus a margin, north of the minimum latitude.</p>
+      <label for="min-sic">SIC threshold, % (domain uses SIC &gt; threshold)</label>
+      <input id="min-sic" type="number" value="0" min="0" max="99" step="1">
+      <label for="margin">Margin around ice, km</label>
+      <input id="margin" type="number" value="100" min="0" max="500" step="25">
+      <label for="min-lat">Minimum latitude, °N</label>
+      <input id="min-lat" type="number" value="65" min="55" max="85" step="1">
+      <dl id="domain-stats"></dl>
+      <p class="hint">Mesh resolution and remeshing thresholds come in stage 2.</p>
     </section>
     <section class="tab" id="tab-display" hidden>
-      <p class="hint">Field to show: thickness, concentration, damage, speed or the mesh.</p>
+      <label class="check"><input type="checkbox" id="show-sic" checked> Sea-ice concentration</label>
+      <label class="check"><input type="checkbox" id="show-domain" checked> Shade water outside the domain</label>
+      <label class="check"><input type="checkbox" id="show-boundary" checked> Domain boundary</label>
+      <label class="check"><input type="checkbox" id="show-graticule" checked> Latitude and longitude lines</label>
     </section>
 
     <footer id="controls">

@@ -108,7 +108,8 @@ All grids are 25 km EASE2 north (Lambert azimuthal equal-area), cropped to
   concentration. Copyright EUMETSAT.
 - `data/sit_20261101.json`: sea-ice thickness, 1–7 November 2026, AWI CS2SMOS
   v3.00 (CryoSat-2, Sentinel-3A/B and SMOS), averaged from 12.5 km. Initial
-  thickness. Ricker et al. (2017), The Cryosphere, 11, 1607–1623,
+  thickness. The satellite pole hole is filled by linear interpolation from the
+  surrounding cells. Ricker et al. (2017), The Cryosphere, 11, 1607–1623,
   doi:10.5194/tc-11-1607-2017.
 
 To use another date, download the file from https://osi-saf.eumetsat.int/products/osi-450-a

@@ -35,6 +35,19 @@ test('initial ice is physical', () => {
   assert.ok(iceElems > 0.4 * c.length);
 });
 
+test('thickness has no pole hole: triangles near 90°N get satellite thickness', () => {
+  const { x, y, tri } = mesh;
+  let n = 0;
+  for (let e = 0; e < tri.length / 3; e++) {
+    const [a, b, c] = [tri[3 * e], tri[3 * e + 1], tri[3 * e + 2]];
+    const r = Math.hypot((x[a] + x[b] + x[c]) / 3, (y[a] + y[b] + y[c]) / 3);
+    if (r > 150e3 || !ice.c[e]) continue;
+    n++;
+    assert.ok(ice.h[e] / ice.c[e] > 1, `triangle ${e}, ${(r / 1e3).toFixed(0)} km from the pole: ${ice.h[e] / ice.c[e]} m`);
+  }
+  assert.ok(n > 5);
+});
+
 test('free drift: speed and turning angle match the analytic steady state', () => {
   const m = run(wind, 96);
   // steady state, far from coasts, ignoring Coriolis: |u| = sqrt(ρa Ca / (ρw Cw)) |Ua|

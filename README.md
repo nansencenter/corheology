@@ -55,7 +55,7 @@ The code is split into blocks that can be changed independently:
 index.html      page: Arctic map on the left, control panel on the right
 style.css
 src/
-  app/        user interface: tabs, Run / Stop / Restart, run loop
+  app/        user interface (main.js); the model runs in a Web Worker (worker.js)
   model/      initial ice on the mesh; one time step of the Lagrangian model
   geo/        projection, coastline, land mask
   mesh/       points, triangulation, mesh quality, remeshing

@@ -34,6 +34,7 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
     exported: { area: 0, volume: 0 },
   };
   s.g = alloc(ne);
+  s.buf = buffers(N, ne);
   geometry(s.x, s.y, s.tri, s.g);
   s.area0.set(s.g.area);
   s.rheology = rheology;
@@ -44,32 +45,40 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
     return { area: new Float64Array(n), nx: new Float64Array(3 * n), ny: new Float64Array(3 * n) };
   }
 
+  // work arrays, reused every step (reallocated only when triangles are removed)
+  function buffers(nn, ne) {
+    const F = n => new Float64Array(n);
+    return {
+      exx: F(ne), eyy: F(ne), exy: F(ne), sxx: F(ne), syy: F(ne), sxy: F(ne), oldArea: F(ne),
+      fx: F(nn), fy: F(nn), mass: F(nn), iceArea: F(nn), ox: F(nn), oy: F(nn),
+      gone: new Uint8Array(ne),
+    };
+  }
+
   function step(dt, forcing, params) {
-    const { x, y, u, v, tri, g, c, h } = s;
+    const { x, y, u, v, tri, g, c, h, buf } = s;
     const nn = x.length, ne = tri.length / 3;
+    const { fx, fy, mass, iceArea, ox, oy, oldArea, gone } = buf;
 
     // 1-2. stress and internal force
     geometry(x, y, tri, g);
     const ctx = {
       ne, dt, p: params, state: s.rstate, h, c, area: g.area,
-      exx: new Float64Array(ne), eyy: new Float64Array(ne), exy: new Float64Array(ne),
-      sxx: new Float64Array(ne), syy: new Float64Array(ne), sxy: new Float64Array(ne),
+      exx: buf.exx, eyy: buf.eyy, exy: buf.exy, sxx: buf.sxx, syy: buf.syy, sxy: buf.sxy,
     };
     strainRate(u, v, tri, g, ctx.exx, ctx.eyy, ctx.exy);
     s.rheology.stress(ctx);
-    s.stress = ctx;
-    const fx = new Float64Array(nn), fy = new Float64Array(nn);
+    fx.fill(0); fy.fill(0);
     internalForce(tri, g, h, ctx.sxx, ctx.syy, ctx.sxy, fx, fy);
 
     // 3. velocities
-    const mass = new Float64Array(nn), iceArea = new Float64Array(nn);
     lump(tri, g.area, h, mass, H_FLOOR);
     for (let i = 0; i < nn; i++) mass[i] *= PHYSICS.rhoIce;
     lump(tri, g.area, c, iceArea, C_FLOOR);
     solveVelocity({ x, y, u, v, mass, iceArea, fx, fy, fixed: s.fixed }, forcing, dt);
 
     // 4. move nodes, stopping those that would crush or invert a triangle
-    const ox = Float64Array.from(x), oy = Float64Array.from(y);
+    ox.set(x); oy.set(y);
     for (let i = 0; i < nn; i++) { x[i] += u[i] * dt; y[i] += v[i] * dt; }
     for (let it = 0; it < 20; it++) {
       let bad = 0;
@@ -77,7 +86,8 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
         const a = tri[3 * e], b = tri[3 * e + 1], d = tri[3 * e + 2];
         const A = ((x[b] - x[a]) * (y[d] - y[a]) - (x[d] - x[a]) * (y[b] - y[a])) / 2;
         if (A >= minAreaFrac * s.area0[e]) continue;
-        for (const i of [a, b, d]) {
+        for (let k = 0; k < 3; k++) {
+          const i = tri[3 * e + k];
           if (x[i] !== ox[i] || y[i] !== oy[i]) { x[i] = ox[i]; y[i] = oy[i]; u[i] = 0; v[i] = 0; bad++; }
         }
       }
@@ -85,7 +95,7 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
     }
 
     // 5. conserve ice area and volume per element
-    const oldArea = Float64Array.from(g.area);
+    oldArea.set(g.area);
     geometry(x, y, tri, g);
     for (let e = 0; e < ne; e++) {
       const r = oldArea[e] / g.area[e];
@@ -94,13 +104,20 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
     }
 
     // 6. open boundary: drop triangles whose centre left the domain
-    const keep = [];
+    let nGone = 0;
     for (let e = 0; e < ne; e++) {
       const a = tri[3 * e], b = tri[3 * e + 1], d = tri[3 * e + 2];
-      if (inside((x[a] + x[b] + x[d]) / 3, (y[a] + y[b] + y[d]) / 3)) keep.push(e);
-      else { s.exported.area += c[e] * g.area[e]; s.exported.volume += h[e] * g.area[e]; }
+      gone[e] = inside((x[a] + x[b] + x[d]) / 3, (y[a] + y[b] + y[d]) / 3) ? 0 : 1;
+      if (gone[e]) {
+        nGone++;
+        s.exported.area += c[e] * g.area[e]; s.exported.volume += h[e] * g.area[e];
+      }
     }
-    if (keep.length < ne) removeElements(keep);
+    if (nGone) {
+      const keep = [];
+      for (let e = 0; e < ne; e++) if (!gone[e]) keep.push(e);
+      removeElements(keep);
+    }
 
     s.time += dt;
   }
@@ -125,6 +142,7 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
     }
     s.tri = tri;
     s.g = alloc(keep.length);
+    s.buf = buffers(n, keep.length);
     geometry(s.x, s.y, s.tri, s.g);
   }
 

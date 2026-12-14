@@ -1,12 +1,12 @@
 // Entry point of the user interface: loads the data, builds domain -> mesh ->
-// initial ice -> model, runs the model and draws it as it computes.
+// initial ice, and hands them to the model, which runs in a Web Worker
+// (worker.js). Each snapshot the worker sends back is drawn on the map.
 
 import { loadGrid, toLatLon, LAND } from '../geo/grid.js';
 import { loadThickness } from '../geo/field.js';
 import { buildDomain, contour } from '../geo/domain.js';
 import { generateMesh } from '../mesh/generate.js';
 import { initialIce } from '../model/init.js';
-import { createModel } from '../model/model.js';
 import { RHEOLOGIES, byId, paramValues } from '../rheology/index.js';
 import { createMap } from '../render/map.js';
 
@@ -50,7 +50,7 @@ function showRheology() {
 }
 $('rheology-params').addEventListener('change', e => {
   const k = e.target.dataset.param;
-  if (k) rheologyValues[k] = Number(e.target.value);
+  if (k) { rheologyValues[k] = Number(e.target.value); sendSettings(); }
 });
 $('rheology').addEventListener('change', e => {
   rheology = byId(e.target.value);
@@ -61,8 +61,22 @@ showRheology();
 
 // --- state ------------------------------------------------------------------
 const map = createMap($('map'));
-let grid, sic0, sit0, domain, coast, mesh, model;
-let running = false;
+let grid, sic0, sit0, domain, coast, mesh;
+let running = false, ready = false;
+let autorun = location.hash === '#run'; // link straight to a running model
+
+const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+worker.onmessage = ({ data: m }) => {
+  if (m.type === 'snapshot') {
+    ready = true;
+    if (autorun) { autorun = false; run(); }
+    requestAnimationFrame(() => { show(m.state, m.stats); worker.postMessage({ type: 'drawn' }); });
+  } else if (m.type === 'error') {
+    stop();
+    $('map-note').textContent = `Model stopped: ${m.message}`;
+  }
+};
+worker.onerror = e => { $('map-note').textContent = `Model worker failed: ${e.message}`; };
 
 function rebuildDomain() {
   domain = buildDomain(grid, { minSIC: num('min-sic'), marginKm: num('margin'), minLat: num('min-lat') });
@@ -98,42 +112,39 @@ function restart() {
   if (!mesh) return;
   stop();
   const ice = initialIce(mesh, sic0, sit0, { hMin: num('h-min') });
-  model = createModel(mesh, ice, mesh.inside, rheology, {
-    params: paramValues(rheology, rheologyValues),
+  const { x, y, bnd, tri, rings, h } = mesh;
+  worker.postMessage({
+    type: 'init', mesh: { x, y, bnd, tri, rings, h }, ice,
+    rheologyId: rheology.id, params: paramValues(rheology, rheologyValues),
     minAreaFrac: num('min-area') / 100,
   });
-  show();
+  sendSettings();
 }
 
-// --- run loop -----------------------------------------------------------------
-const forcing = () => ({ windSpeed: num('wind-speed'), windDir: num('wind-dir'), Ca: num('ca'), Cw: num('cw') });
-
-function frame() {
-  if (!running) return;
-  const t0 = performance.now();
-  const f = forcing(), p = paramValues(rheology, rheologyValues), dt = num('dt');
-  for (let k = 0; k < num('steps-per-frame'); k++) {
-    model.step(dt, f, p);
-    if (performance.now() - t0 > 40) break; // keep the page responsive
-  }
-  show();
-  requestAnimationFrame(frame);
+// --- run controls (the model itself runs in the worker) ---------------------------
+function sendSettings() {
+  worker.postMessage({
+    type: 'settings',
+    forcing: { windSpeed: num('wind-speed'), windDir: num('wind-dir'), Ca: num('ca'), Cw: num('cw') },
+    params: paramValues(rheology, rheologyValues),
+    dt: num('dt'), stepsPerFrame: num('steps-per-frame'),
+  });
 }
 
 function run() {
-  if (running || !model) return;
+  if (running || !ready) return;
   running = true;
   $('run').disabled = true; $('stop').disabled = false;
-  requestAnimationFrame(frame);
+  worker.postMessage({ type: 'run' });
 }
 function stop() {
   running = false;
   $('run').disabled = false; $('stop').disabled = true;
+  worker.postMessage({ type: 'stop' });
 }
 
-function show() {
-  map.setModel(model.state);
-  const s = model.stats();
+function show(state, s) {
+  map.setModel(state);
   const days = s.time / 86400;
   $('clock').textContent = days < 2 ? `t = ${fmt(s.time / 3600, 'h')}` : `t = ${fmt(days, 'days', 1)}`;
   $('run-stats').innerHTML = list([
@@ -152,6 +163,8 @@ $('restart').addEventListener('click', restart);
 for (const id of ['min-sic', 'margin', 'min-lat']) $(id).addEventListener('change', rebuildDomain);
 for (const id of ['resolution', 'seed']) $(id).addEventListener('change', rebuildMesh);
 for (const id of ['h-min', 'min-area']) $(id).addEventListener('change', restart);
+for (const id of ['wind-speed', 'wind-dir', 'ca', 'cw', 'dt', 'steps-per-frame'])
+  $(id).addEventListener('change', sendSettings);
 
 $('field').addEventListener('change', e => { map.layers.field = e.target.value; map.draw(); });
 for (const [id, layer] of [['show-sic', 'sic'], ['show-domain', 'domain'], ['show-arrows', 'arrows'],
@@ -186,7 +199,6 @@ try {
     `AWI CS2SMOS thickness ${sit0.period}. SIC copyright EUMETSAT.`;
   $('init-source').textContent = `Concentration: OSI SAF ${sic0.date}. Thickness: CS2SMOS ${sit0.period}.`;
   rebuildDomain();
-  if (location.hash === '#run') run(); // link straight to a running model
 } catch (err) {
   $('map-note').textContent = `Could not load data: ${err.message}`;
   console.error(err);

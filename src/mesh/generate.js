@@ -24,7 +24,7 @@ const TYPE = { closed: CLOSED, open: OPEN };
 
 export function generateMesh(domain, { h = 50e3, seed = 1, smoothing = 3 } = {}) {
   const rings = resampleRings(domain.rings, h);
-  const inside = makeInsideTest(rings);
+  const inside = makeInsideTest(rings, h / 4);
   const rand = mulberry32(seed);
 
   // boundary nodes
@@ -80,6 +80,7 @@ export function generateMesh(domain, { h = 50e3, seed = 1, smoothing = 3 } = {})
   }
   Object.assign(mesh, boundaryEdges(mesh));
   mesh.stats = meshStats(mesh, rings, domain.rings.length);
+  mesh.h = h;
   mesh.rings = rings;     // resampled outline the mesh was built from
   mesh.inside = inside;   // (x, y) -> is the point inside the domain?
   return mesh;
@@ -157,14 +158,45 @@ function resampleRings(rings, h) {
   return out;
 }
 
-// even-odd point-in-polygon over all rings, with edges binned in y strips
-function makeInsideTest(rings) {
+// Point-in-domain test (even-odd over all rings).
+// A raster with cells of size `cs` is classified once: cells that the outline
+// does not touch are wholly inside or outside and answer at once; only cells
+// near the outline use the exact polygon test.
+export function makeInsideTest(rings, cs) {
+  const exact = makeExactTest(rings);
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const r of rings) for (const [x, y] of r.pts) {
+    x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y);
+  }
+  const nx = Math.ceil((x1 - x0) / cs) + 1, ny = Math.ceil((y1 - y0) / cs) + 1;
+  const MIXED = 2;
+  const cell = new Uint8Array(nx * ny);
+  for (const r of rings)
+    r.pts.forEach((p, k) => {
+      const q = r.pts[(k + 1) % r.pts.length];
+      const i0 = Math.floor((Math.min(p[0], q[0]) - x0) / cs), i1 = Math.floor((Math.max(p[0], q[0]) - x0) / cs);
+      const j0 = Math.floor((Math.min(p[1], q[1]) - y0) / cs), j1 = Math.floor((Math.max(p[1], q[1]) - y0) / cs);
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) cell[j * nx + i] = MIXED;
+    });
+  for (let j = 0; j < ny; j++)
+    for (let i = 0; i < nx; i++)
+      if (cell[j * nx + i] !== MIXED) cell[j * nx + i] = exact(x0 + (i + 0.5) * cs, y0 + (j + 0.5) * cs) ? 1 : 0;
+  return (x, y) => {
+    const i = Math.floor((x - x0) / cs), j = Math.floor((y - y0) / cs);
+    if (i < 0 || j < 0 || i >= nx || j >= ny) return false;
+    const v = cell[j * nx + i];
+    return v === MIXED ? exact(x, y) : v === 1;
+  };
+}
+
+// exact even-odd test, edges binned in y strips
+function makeExactTest(rings) {
   const edges = [];
   for (const r of rings)
     r.pts.forEach((p, i) => edges.push([p, r.pts[(i + 1) % r.pts.length]]));
   let y0 = Infinity, y1 = -Infinity;
   for (const [p] of edges) { y0 = Math.min(y0, p[1]); y1 = Math.max(y1, p[1]); }
-  const nbin = Math.max(1, Math.ceil(Math.sqrt(edges.length)));
+  const nbin = Math.max(1, Math.ceil(edges.length / 4));
   const bh = (y1 - y0) / nbin || 1;
   const bins = Array.from({ length: nbin }, () => []);
   for (const e of edges) {

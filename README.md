@@ -21,10 +21,13 @@ code, try a new sea-ice rheology, and propose it through a pull request.
   grounding are not included.
 - **Rheology.** The internal stress σ comes from a pluggable rheology module:
   1. Free drift (no internal stress)
-  2. BBM, Brittle Bingham–Maxwell, as in neXtSIM v2 (in progress). Equations
-     from Ólason et al. (2026, GMD, Sect. 3.3), parameters from Ólason et al.
-     (2022, JAMES). Stiff rheologies are stepped with sub-steps short enough
-     for elastic waves to cross the smallest triangle.
+  2. BBM, Brittle Bingham–Maxwell, as in neXtSIM v2: elastic and viscous
+     stress, resistance to ridging, damage when the stress reaches the
+     Mohr–Coulomb envelope, and healing. Equations from Ólason et al. (2026,
+     GMD, Sect. 3.3), parameters from Ólason et al. (2022, JAMES), with
+     internal friction μ = 0.7. Without thermodynamics, the healing time is a
+     constant (15 days). Stiff rheologies are stepped with sub-steps short
+     enough for elastic waves to cross the smallest triangle.
 - **Domain.** Built from a satellite sea-ice concentration (SIC) map: water
   within 100 km of ice (SIC > 0) and north of 65°N, keeping the largest
   connected region. Where the domain meets land the boundary is **closed**:
@@ -118,7 +121,10 @@ Done:
   damage yet). Display of divergence and shear strain rates, normal stress σN
   and shear stress τ.
 
-Next: BBM damage (Mohr–Coulomb, stage 5c), then contributor tools.
+- Stage 5c: BBM damage on the Mohr–Coulomb envelope (with a cap at high
+  compression), healing, and a damage map in the Display tab.
+
+Next: contributor tools.
 
 Open the page with `#run` at the end of the address to start the model
 straight away.

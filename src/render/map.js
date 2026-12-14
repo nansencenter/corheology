@@ -306,6 +306,8 @@ export const FIELDS = {
     value: (m, e) => (m.shear ? m.shear[e] * 86400 : 0) },
   normal: { label: 'Normal stress σN, kPa (< 0: compression)', min: -100, max: 100, ticks: [-100, 0, 100], cmap: DIV,
     value: (m, e) => (m.sN ? m.sN[e] / 1e3 : 0) },
+  damage: { label: 'Damage', min: 0, max: 1, ticks: [0, 0.5, 1], cmap: HOT,
+    value: (m, e) => (m.d ? m.d[e] : 0) },
   shearStress: { label: 'Shear stress τ, kPa', min: 0, max: 100, ticks: [0, 50, 100], cmap: HOT,
     value: (m, e) => (m.tau ? m.tau[e] / 1e3 : 0) },
 };

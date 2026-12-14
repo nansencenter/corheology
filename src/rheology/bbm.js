@@ -30,8 +30,23 @@
 // Time stepping, semi-implicit in the relaxation term (42):
 //   σ' = λ (Δt E K:ε̇ + σⁿ) / (λ + Δt (1 + P)),   P from σⁿ
 //
-// Stage 5b: damage is not updated yet (d stays 0); the Mohr–Coulomb damage
-// step, Eqs. (43)–(45), comes in stage 5c.
+// Damage, after σ' each sub-step. Mohr–Coulomb envelope τ = c − μ σN (32),
+// capped at high compression by N:
+//   c = c_ref √(l_ref / Δx),  N = N_ref √(l_ref / Δx)       (2022, Eqs. 22, 30)
+//   d_crit = −N / σN          if σN < −N                         (45)
+//          = c / (τ + μ σN)   if τ > c − μ σN
+// (if both apply, the smaller d_crit, so the stress ends inside both limits).
+// If 0 < d_crit < 1 the stress is outside the envelope and
+//   d ← d + (1 − d_crit)(1 − d) f,   σ ← σ' − (1 − d_crit) σ' f          (43, 44)
+// with f = 1 (Ólason et al. 2026: the stress returns to the envelope in one
+// sub-step) or, with the option `slowDamage`, f = Δt / t_d (Ólason et al.
+// 2022, Eqs. 36, 38), t_d = Δx / c_E, c_E = √(E / (2 (1 + ν) ρ)) the shear-wave
+// speed (2022, Eq. 29).
+//
+// Healing (2022, Eq. 32): ḋ = −1 / t_h with t_h = k_th / ΔT. The model has no
+// thermodynamics yet, so t_h is a parameter (15 days = 15 days/20 K × 20 K).
+// Applied every sub-step as d ← max(0, d − Δt / t_h), which adds up to the
+// same as once per model time step.
 //
 // The stress equation is explicit in the strain rate, so it is stepped with
 // sub-steps short enough for elastic waves to cross at most `courant` of the
@@ -45,8 +60,8 @@ import { PHYSICS, H_FLOOR } from '../physics/momentum.js';
 export default {
   id: 'bbm',
   name: 'BBM (Brittle Bingham–Maxwell)',
-  description: 'Elasto-visco-brittle rheology of neXtSIM v2. Stage 5b: elastic and viscous '
-    + 'stress with resistance to ridging; damage is not updated yet.',
+  description: 'Elasto-visco-brittle rheology of neXtSIM v2: elastic and viscous stress, '
+    + 'resistance to ridging, damage on a Mohr–Coulomb envelope, and healing.',
   reference: 'Ólason et al. (2022), JAMES, doi:10.1029/2021MS002685; Ólason et al. (2026), GMD, doi:10.5194/gmd-19-6467-2026',
 
   params: {
@@ -57,6 +72,12 @@ export default {
     C: { value: 20, min: 0, max: 50, step: 1, label: 'Concentration exponent C' },
     Pstar: { value: 1e4, min: 0, max: 1e6, step: 1e3, unit: 'Pa', label: 'Ridging strength P*' },
     n: { value: 1.5, min: 1, max: 2, step: 0.1, label: 'Thickness exponent of Pmax n' },
+    cref: { value: 2e6, min: 0, max: 1e8, step: 1e5, unit: 'Pa', label: 'Cohesion at the reference scale c_ref' },
+    lref: { value: 0.1, min: 0.01, max: 10, step: 0.01, unit: 'm', label: 'Reference length scale l_ref' },
+    mu: { value: 0.7, min: 0, max: 2, step: 0.05, label: 'Internal friction coefficient μ' },
+    Nref: { value: 1e10, min: 1e6, max: 1e12, step: 1e9, unit: 'Pa', label: 'Compressive stress limit at the reference scale N_ref' },
+    heal: { value: 15, min: 0.1, max: 1000, step: 1, unit: 'days', label: 'Healing time t_h' },
+    slowDamage: { value: 0, min: 0, max: 1, step: 1, label: 'Damage over t_d (1: Ólason 2022; 0: 2026, at once)' },
     courant: { value: 0.5, min: 0.05, max: 2, step: 0.05, label: 'Sub-step Courant number' },
   },
 
@@ -81,9 +102,13 @@ export default {
   },
 
   stress(ctx) {
-    const { ne, exx, eyy, exy, h, c, dt, p, state } = ctx;
+    const { ne, exx, eyy, exy, h, c, dt, dx, p, state } = ctx;
     const { sxx, syy, sxy, d } = state;
     const f = 1 / (1 - p.nu * p.nu);
+    const scale = Math.sqrt(p.lref / dx);
+    const coh = p.cref * scale, Nmax = p.Nref * scale;     // cohesion, compressive limit, Pa
+    const healStep = dt / (p.heal * 86400);
+    const shear = 1 / (2 * (1 + p.nu) * PHYSICS.rhoIce);
     for (let e = 0; e < ne; e++) {
       const A = c[e];
       if (!(A > 0)) {                                   // open water: no stress
@@ -91,6 +116,7 @@ export default {
         ctx.sxx[e] = ctx.syy[e] = ctx.sxy[e] = 0;
         continue;
       }
+      if (d[e] > 0) d[e] = Math.max(0, d[e] - healStep);  // healing
       const conc = Math.exp(-p.C * (1 - A));
       const E = p.Y * (1 - d[e]) * conc;
       const lambda = p.lambda0 * Math.pow((1 - d[e]) * conc, p.alpha - 1);
@@ -102,6 +128,19 @@ export default {
       sxx[e] = r * (k * (exx[e] + p.nu * eyy[e]) + sxx[e]);
       syy[e] = r * (k * (p.nu * exx[e] + eyy[e]) + syy[e]);
       sxy[e] = r * (k * (1 - p.nu) * exy[e] + sxy[e]);
+
+      // damage: bring σ' back onto the envelope
+      const sN1 = 0.5 * (sxx[e] + syy[e]);
+      const tau = Math.sqrt(0.25 * (sxx[e] - syy[e]) ** 2 + sxy[e] ** 2);
+      let dcrit = 1;
+      if (sN1 < -Nmax) dcrit = -Nmax / sN1;
+      if (tau > coh - p.mu * sN1) dcrit = Math.min(dcrit, coh / (tau + p.mu * sN1));
+      if (dcrit > 0 && dcrit < 1) {
+        const w = p.slowDamage ? Math.min(1, dt * Math.sqrt(E * shear) / dx) : 1;   // Δt / t_d
+        d[e] += (1 - dcrit) * (1 - d[e]) * w;
+        const keep = 1 - (1 - dcrit) * w;
+        sxx[e] *= keep; syy[e] *= keep; sxy[e] *= keep;
+      }
       ctx.sxx[e] = sxx[e]; ctx.syy[e] = syy[e]; ctx.sxy[e] = sxy[e];
     }
   },

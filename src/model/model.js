@@ -111,7 +111,7 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
     } else substeps = 1;
     const dts = dt / substeps;
     const ctx = {
-      ne, dt: dts, p: params, state: s.rstate, h, c, area: g.area,
+      ne, dt: dts, dx: hRes, p: params, state: s.rstate, h, c, area: g.area,
       exx: buf.exx, eyy: buf.eyy, exy: buf.exy, sxx: buf.sxx, syy: buf.syy, sxy: buf.sxy,
     };
     const nodes = { u, v, mass, iceArea, fx, fy, cor, fixed: s.fixed };

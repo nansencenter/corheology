@@ -49,7 +49,7 @@ export default {
   //   h               effective thickness = ice volume per unit area, m
   //   c               concentration, 0..1   (slab thickness is h / c)
   //   area            element area, m²
-  // and also: ne, dt (s, the sub-step), p (parameter values by name), state (from createState).
+  // and also: ne, dt (s, the sub-step), dx (nominal mesh resolution, m), p (parameter values by name), state (from createState).
   // Write the vertically averaged stress (Pa) into ctx.sxx, ctx.syy, ctx.sxy.
   // The model turns it into nodal forces as ∇·(σ h/c), h/c = slab thickness.
   // If the state has a damage array `d`, the Display tab can show it.

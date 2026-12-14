@@ -3,21 +3,22 @@
 // view transform, so later layers (mesh, ice fields) can reuse `view`.
 
 import { LAND, fromLatLon } from '../geo/grid.js';
+import { CLOSED } from '../mesh/generate.js';
 
 const C = {
   ocean: [11, 42, 63], land: [62, 60, 52],
-  closed: '#f08a4b', open: '#4fd2ff', grat: 'rgba(255,255,255,0.22)', coast: '#c9d1c4',
+  closed: '#f08a4b', open: '#4fd2ff', mesh: 'rgba(30, 70, 110, 0.55)', grat: 'rgba(255,255,255,0.22)', coast: '#c9d1c4',
 };
 
 export function createMap(canvas) {
   const ctx = canvas.getContext('2d');
-  let grid, domain, coast, sicImage, maskImage;
-  const layers = { sic: true, domain: true, boundary: true, graticule: true };
+  let grid, domain, coast, mesh, sicImage, maskImage;
+  const layers = { sic: true, domain: true, mesh: true, boundary: true, graticule: true };
   const view = { cx: 0, cy: 0, scale: 1 }; // metres -> CSS px
 
-  function setData(g, d, coastRings) {
+  function setData(g, d, coastRings, m) {
     if (g !== grid) { grid = g; sicImage = makeSicImage(g); }
-    domain = d; coast = coastRings;
+    domain = d; coast = coastRings; mesh = m;
     maskImage = makeMaskImage(g, d.mask);
     draw();
   }
@@ -52,7 +53,49 @@ export function createMap(canvas) {
 
     if (layers.graticule) drawGraticule();
     path(coast, C.coast, 1);
-    if (layers.boundary) drawBoundary();
+    if (mesh && layers.mesh) drawMesh();
+    if (layers.boundary) (mesh ? drawMeshBoundary() : drawBoundary());
+  }
+
+  function drawMesh() {
+    const { x, y, tri } = mesh;
+    ctx.strokeStyle = C.mesh; ctx.lineWidth = 0.6;
+    ctx.beginPath();
+    for (let k = 0; k < tri.length; k += 3) {
+      const a = tri[k], b = tri[k + 1], c = tri[k + 2];
+      ctx.moveTo(sx(x[a]), sy(y[a])); ctx.lineTo(sx(x[b]), sy(y[b]));
+      ctx.lineTo(sx(x[c]), sy(y[c])); ctx.closePath();
+    }
+    ctx.stroke();
+  }
+
+  // boundary edges of the mesh, coloured by type
+  function drawMeshBoundary() {
+    const { x, y, edges, edgeType } = mesh;
+    for (const t of [2, CLOSED]) {
+      const type = t === CLOSED ? 'closed' : 'open';
+      ctx.strokeStyle = C[type];
+      ctx.lineWidth = type === 'closed' ? 2.5 : 2;
+      ctx.setLineDash(type === 'open' ? [6, 4] : []);
+      // chain edges into polylines so the dash pattern runs continuously
+      const next = new Map(), ends = new Set();
+      for (let k = 0; k < edgeType.length; k++) {
+        if (edgeType[k] !== t) continue;
+        next.set(edges[2 * k], edges[2 * k + 1]); ends.add(edges[2 * k + 1]);
+      }
+      const starts = [...next.keys()].filter(a => !ends.has(a));
+      ctx.beginPath();
+      for (const s0 of [...starts, ...next.keys()]) {
+        if (!next.has(s0)) continue;
+        ctx.moveTo(sx(x[s0]), sy(y[s0]));
+        for (let a = s0; next.has(a);) {
+          const b = next.get(a); next.delete(a);
+          ctx.lineTo(sx(x[b]), sy(y[b])); a = b;
+        }
+      }
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
   }
 
   let landOnly;

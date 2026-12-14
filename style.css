@@ -49,9 +49,9 @@ body {
 .tab h2 { font-size: 15px; margin: 0; }
 .tab input[type="number"] { width: 8em; }
 .tab label.check { display: flex; gap: 8px; align-items: center; font-size: 15px; color: inherit; padding: 4px 0; }
-#domain-stats { display: grid; grid-template-columns: auto auto; gap: 2px 12px; margin: 12px 0 4px; font-size: 13px; }
-#domain-stats dt { color: #4a5c68; }
-#domain-stats dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+#domain-stats, #mesh-stats { display: grid; grid-template-columns: auto auto; gap: 2px 12px; margin: 12px 0 4px; font-size: 13px; }
+#domain-stats dt, #mesh-stats dt { color: #4a5c68; }
+#domain-stats dd, #mesh-stats dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
 
 #controls {
   display: flex; gap: 8px; align-items: center;

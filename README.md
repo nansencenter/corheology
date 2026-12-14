@@ -28,6 +28,10 @@ code, try a new sea-ice rheology, and propose it through a pull request.
   ice cannot pass and piles up against it. Where it meets water the boundary is
   **open**: ice leaves the domain and disappears. The threshold, margin and
   latitude can be changed in the Mesh tab.
+- **Mesh.** The domain outline is resampled to the mesh resolution (50 km by
+  default), the interior is filled with randomly placed (Poisson-disk) nodes so
+  the mesh has no preferred directions, and the nodes are joined by Delaunay
+  triangulation. Each boundary edge is closed (land) or open (water).
 - **Forcing.** A spatially uniform, constant wind. You set its speed and direction
   in the control panel.
 - **Remeshing.** Triangles with edges that are too short or shapes that are too
@@ -51,6 +55,7 @@ src/
   physics/    momentum equation, wind, water drag, Coriolis
   rheology/   one file per rheology, plus a registry
   render/     drawing on the map
+  vendor/     third-party code: Delaunator (ISC), robust-predicates (Unlicense)
 data/         sea-ice concentration grid (JSON, converted from NetCDF)
 tools/        data preparation scripts
 tests/        checks that run in Node: node --test tests/
@@ -72,9 +77,10 @@ Done:
 - Stage 0: repository skeleton and page layout.
 - Stage 1: Arctic map from the SIC grid, coastline, model domain with closed
   (land) and open (water) boundaries.
+- Stage 2: triangular mesh of the domain (about 6,200 nodes at 50 km).
 
-Next: the triangular mesh, then the momentum equation with free drift,
-remeshing, BBM and contributor tools.
+Next: the momentum equation with free drift, then remeshing, BBM and
+contributor tools.
 
 ## Data
 

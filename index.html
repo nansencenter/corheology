@@ -59,11 +59,18 @@
       <label for="min-lat">Minimum latitude, °N</label>
       <input id="min-lat" type="number" value="65" min="55" max="85" step="1">
       <dl id="domain-stats"></dl>
-      <p class="hint">Mesh resolution and remeshing thresholds come in stage 2.</p>
+      <h2>Mesh</h2>
+      <label for="resolution">Resolution (mean edge length), km</label>
+      <input id="resolution" type="number" value="50" min="10" max="200" step="5">
+      <label for="seed">Random seed for node placement</label>
+      <input id="seed" type="number" value="1" min="1" step="1">
+      <dl id="mesh-stats"></dl>
+      <p class="hint">Remeshing thresholds come in stage 4.</p>
     </section>
     <section class="tab" id="tab-display" hidden>
       <label class="check"><input type="checkbox" id="show-sic" checked> Sea-ice concentration</label>
       <label class="check"><input type="checkbox" id="show-domain" checked> Shade water outside the domain</label>
+      <label class="check"><input type="checkbox" id="show-mesh" checked> Mesh</label>
       <label class="check"><input type="checkbox" id="show-boundary" checked> Domain boundary</label>
       <label class="check"><input type="checkbox" id="show-graticule" checked> Latitude and longitude lines</label>
     </section>

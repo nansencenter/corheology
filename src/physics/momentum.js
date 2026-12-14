@@ -28,18 +28,26 @@ export function windStress(f) {
   return [k * ux, k * uy];                     // N/m²
 }
 
-// Update node velocities u, v in place. `fixed[i]` nodes are held at rest.
-// mass (kg), iceArea (m²), fx, fy (N) are lumped node values.
+// Coriolis parameter f = 2 Ω sin(latitude) at each node, 1/s, into `out`.
+// Computed once per time step: nodes move less than a km per step.
+export function coriolis(x, y, out) {
+  for (let i = 0; i < x.length; i++)
+    out[i] = 2 * PHYSICS.omega * Math.sin(toLatLon(x[i], y[i])[0] * Math.PI / 180);
+}
+
+// Update node velocities u, v in place over one (sub-)step dt.
+// `fixed[i]` nodes are held at rest. mass (kg), iceArea (m²), fx, fy (N) are
+// lumped node values; cor is the Coriolis parameter per node (see coriolis).
 export function solveVelocity(s, f, dt) {
-  const { x, y, u, v, mass, iceArea, fx, fy, fixed } = s;
+  const { u, v, mass, iceArea, fx, fy, cor, fixed } = s;
   const [tax, tay] = windStress(f);
   const uwx = 0, uwy = 0;                      // ocean currents: zero for now
+  const kw = PHYSICS.rhoWater * f.Cw;
   for (let i = 0; i < u.length; i++) {
     if (fixed[i]) { u[i] = 0; v[i] = 0; continue; }
-    const m = mass[i];
-    const lat = toLatLon(x[i], y[i])[0];
-    const mf = m * 2 * PHYSICS.omega * Math.sin(lat * Math.PI / 180);
-    const D = iceArea[i] * PHYSICS.rhoWater * f.Cw * Math.hypot(uwx - u[i], uwy - v[i]);
+    const m = mass[i], mf = m * cor[i];
+    const du = uwx - u[i], dv = uwy - v[i];
+    const D = iceArea[i] * kw * Math.sqrt(du * du + dv * dv);
     const a = m / dt + D;
     const rx = m / dt * u[i] + iceArea[i] * tax + D * uwx + fx[i];
     const ry = m / dt * v[i] + iceArea[i] * tay + D * uwy + fy[i];

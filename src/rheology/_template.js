@@ -25,17 +25,30 @@ export default {
     E: { value: 5.96e8, min: 0, max: 1e10, step: 1e7, unit: 'Pa', label: 'Young modulus' },
   },
 
+  // Optional. Number of sub-steps per model time step. Explicit schemes for
+  // stiff rheologies (elastic waves, as in BBM) need sub-steps much shorter
+  // than the model step dt; each sub-step recomputes strain rate, stress and
+  // node velocities on the same mesh, and stress() gets dt / N as ctx.dt.
+  // Called once per step with dt (s), p (parameters) and dx (mesh resolution, m).
+  // Leave out for one sub-step.
+  substeps({ dt, p, dx }) { return 1; },
+
+  // Optional. Set true only if the rheology gives no resistance to
+  // compression (like free drift): the model then stops nodes that would pile
+  // ice up beyond the "largest slab thickness" setting.
+  pileGuard: false,
+
   // Per-element memory, e.g. stress for elastic rheologies or damage.
   createState(ne, p) {
     return { sxx: new Float64Array(ne), syy: new Float64Array(ne), sxy: new Float64Array(ne) };
   },
 
-  // Called every time step. ctx holds, per element (length ne):
+  // Called every sub-step. ctx holds, per element (length ne):
   //   exx, eyy, exy   strain rate, 1/s
   //   h               effective thickness = ice volume per unit area, m
   //   c               concentration, 0..1   (slab thickness is h / c)
   //   area            element area, m²
-  // and also: ne, dt (s), p (parameter values by name), state (from createState).
+  // and also: ne, dt (s, the sub-step), p (parameter values by name), state (from createState).
   // Write the vertically averaged stress (Pa) into ctx.sxx, ctx.syy, ctx.sxy.
   // The model turns it into nodal forces as ∇·(h σ).
   stress(ctx) {

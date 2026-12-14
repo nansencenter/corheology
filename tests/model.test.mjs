@@ -90,3 +90,31 @@ test('every registered rheology follows the interface', () => {
     for (const [k, d] of Object.entries(r.params)) assert.ok('value' in d && d.label, `${r.id}.${k}`);
   }
 });
+
+test('sub-steps: stress is called N times with dt / N; free-drift result is unchanged', () => {
+  const calls = [];
+  const sub = { ...byId('freedrift'), id: 'sub', substeps: () => 10,
+    stress(ctx) { calls.push(ctx.dt); ctx.sxx.fill(0); ctx.syy.fill(0); ctx.sxy.fill(0); } };
+  const a = createModel(mesh, ice, mesh.inside, byId('freedrift'));
+  const b = createModel(mesh, ice, mesh.inside, sub);
+  for (let k = 0; k < 96; k++) { a.step(900, wind, {}); b.step(900, wind, {}); }
+  assert.equal(calls.length, 960);
+  assert.ok(calls.every(d => d === 90));
+  assert.equal(b.stats().substeps, 10);
+  // same steady state: 10 short implicit steps vs one long one differ only in the transient
+  const { u, v } = a.state, ub = b.state.u, vb = b.state.v;
+  let dmax = 0, smax = 0;
+  for (let i = 0; i < u.length; i++) {
+    dmax = Math.max(dmax, Math.hypot(u[i] - ub[i], v[i] - vb[i])); smax = Math.max(smax, Math.hypot(u[i], v[i]));
+  }
+  assert.ok(dmax < 0.02 * smax, `velocities differ by ${dmax} (max speed ${smax})`);
+});
+
+test('the pile-up guard applies only to rheologies that ask for it', () => {
+  const noGuard = { ...byId('freedrift'), id: 'noguard', pileGuard: false };
+  const m = createModel(mesh, ice, mesh.inside, noGuard, { maxPile: 2, remeshOn: false });
+  const g = createModel(mesh, ice, mesh.inside, byId('freedrift'), { maxPile: 2, remeshOn: false });
+  for (let k = 0; k < 200; k++) { m.step(900, wind, {}); g.step(900, wind, {}); }
+  const slab = st => { let mx = 0; const { c, h } = st; for (let e = 0; e < c.length; e++) if (c[e] > 0) mx = Math.max(mx, h[e] / c[e]); return mx; };
+  assert.ok(slab(m.state) > slab(g.state), `no guard ${slab(m.state)} vs guard ${slab(g.state)}`);
+});

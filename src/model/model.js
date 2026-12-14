@@ -7,11 +7,14 @@
 //   h / c   slab thickness: thickness of the ice itself, m
 //   u, v    velocity of the nodes, m/s
 //
-// One time step:
-//   1. geometry of the current mesh (areas, shape-function gradients)
-//   2. strain rate -> rheology -> stress -> nodal internal force   (numerics + rheology)
-//   3. node velocities from the momentum equation                  (physics)
-//   4. nodes move; closed-boundary (land) nodes stay fixed
+// One time step dt:
+//   1. geometry of the current mesh (areas, shape-function gradients), lumped
+//      node mass and ice area, Coriolis parameter per node
+//   2-3. N sub-steps of dt / N, on the fixed mesh (N = 1 for free drift; stiff
+//      rheologies such as BBM ask for many):
+//        strain rate -> rheology -> stress -> nodal internal force (numerics + rheology)
+//        node velocities from the momentum equation                (physics)
+//   4. nodes move by velocity × dt; closed-boundary (land) nodes stay fixed
 //   5. ice area and volume are conserved per element: c, h scale with 1/area,
 //      c is capped at 1 (extra volume piles up as thicker ice)
 //   6. every `exportEvery` steps, triangles whose centre has left the domain
@@ -19,12 +22,13 @@
 //   7. if triangles have become too small, too large or too thin, the mesh is
 //      repaired locally (mesh/remesh.js), moving ice conservatively
 //
-// Free drift has no stress to stop ice pushing into the coast, so step 4 also
-// stops nodes that would make ice in a triangle thicker than `maxPile`, or
-// turn a triangle inside out. A real rheology (BBM) provides this resistance.
+// Free drift has no stress to stop ice pushing into the coast, so for
+// rheologies that set `pileGuard` step 4 also stops nodes that would make ice
+// in a triangle thicker than `maxPile`. For all rheologies it stops nodes that
+// would turn a triangle inside out. A real rheology (BBM) resists pile-up itself.
 
 import { geometry, strainRate, internalForce, lump } from '../numerics/fem.js';
-import { solveVelocity, PHYSICS } from '../physics/momentum.js';
+import { solveVelocity, coriolis, PHYSICS } from '../physics/momentum.js';
 import { CLOSED } from '../mesh/generate.js';
 import { remesh, needsRemesh, REMESH_DEFAULTS } from '../mesh/remesh.js';
 
@@ -68,36 +72,45 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
     const F = n => new Float64Array(n);
     return {
       exx: F(ne), eyy: F(ne), exy: F(ne), sxx: F(ne), syy: F(ne), sxy: F(ne), oldArea: F(ne),
-      fx: F(nn), fy: F(nn), mass: F(nn), iceArea: F(nn), ox: F(nn), oy: F(nn),
+      fx: F(nn), fy: F(nn), mass: F(nn), iceArea: F(nn), cor: F(nn), ox: F(nn), oy: F(nn),
       gone: new Uint8Array(ne), used: new Int32Array(nn),
     };
   }
-  const NODE_BUF = ['fx', 'fy', 'mass', 'iceArea', 'ox', 'oy', 'used'];
+  const NODE_BUF = ['fx', 'fy', 'mass', 'iceArea', 'cor', 'ox', 'oy', 'used'];
+  let substeps = 1;                                   // sub-steps used in the last step
 
   function step(dt, forcing, params) {
     const { x, y, u, v, tri, g, c, h, buf } = s;
     const nn = x.length, ne = tri.length / 3;
-    const { fx, fy, mass, iceArea, ox, oy, oldArea, gone } = buf;
+    const { fx, fy, mass, iceArea, cor, ox, oy, oldArea, gone } = buf;
 
-    // 1-2. stress and internal force
+    // 1. geometry, and node quantities that stay fixed during the sub-steps
     geometry(x, y, tri, g);
-    const ctx = {
-      ne, dt, p: params, state: s.rstate, h, c, area: g.area,
-      exx: buf.exx, eyy: buf.eyy, exy: buf.exy, sxx: buf.sxx, syy: buf.syy, sxy: buf.sxy,
-    };
-    strainRate(u, v, tri, g, ctx.exx, ctx.eyy, ctx.exy);
-    s.rheology.stress(ctx);
-    fx.fill(0); fy.fill(0);
-    internalForce(tri, g, h, ctx.sxx, ctx.syy, ctx.sxy, fx, fy);
-
-    // 3. velocities
     lump(tri, g.area, h, mass, H_FLOOR);
     for (let i = 0; i < nn; i++) mass[i] *= PHYSICS.rhoIce;
     lump(tri, g.area, c, iceArea, C_FLOOR);
-    solveVelocity({ x, y, u, v, mass, iceArea, fx, fy, fixed: s.fixed }, forcing, dt);
+    coriolis(x, y, cor);
 
-    // 4. move nodes, stopping those that would invert a triangle or pile its ice
-    //    up beyond maxPile
+    // 2-3. sub-steps: stress, internal force, velocities
+    const rh = s.rheology;
+    substeps = Math.max(1, Math.round(rh.substeps?.({ dt, p: params, dx: hRes }) ?? 1));
+    const dts = dt / substeps;
+    const ctx = {
+      ne, dt: dts, p: params, state: s.rstate, h, c, area: g.area,
+      exx: buf.exx, eyy: buf.eyy, exy: buf.exy, sxx: buf.sxx, syy: buf.syy, sxy: buf.sxy,
+    };
+    const nodes = { u, v, mass, iceArea, fx, fy, cor, fixed: s.fixed };
+    for (let k = 0; k < substeps; k++) {
+      strainRate(u, v, tri, g, ctx.exx, ctx.eyy, ctx.exy);
+      rh.stress(ctx);
+      fx.fill(0); fy.fill(0);
+      internalForce(tri, g, h, ctx.sxx, ctx.syy, ctx.sxy, fx, fy);
+      solveVelocity(nodes, forcing, dts);
+    }
+
+    // 4. move nodes, stopping those that would invert a triangle or (free
+    //    drift) pile its ice up beyond maxPile
+    const guard = !!rh.pileGuard;
     ox.set(x); oy.set(y);
     for (let i = 0; i < nn; i++) { x[i] += u[i] * dt; y[i] += v[i] * dt; }
     for (let it = 0; it < 20; it++) {
@@ -107,7 +120,7 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
         const A = ((x[b] - x[a]) * (y[d] - y[a]) - (x[d] - x[a]) * (y[b] - y[a])) / 2;
         if (A > minArea) {
           const r = g.area[e] / A;                    // > 1: compressed
-          if (r <= 1 || !(c[e] > 0)) continue;
+          if (!guard || r <= 1 || !(c[e] > 0)) continue;
           const before = h[e] / c[e], after = h[e] * r / Math.min(1, c[e] * r);
           if (after <= maxPile || after <= before) continue;
         }
@@ -230,7 +243,7 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
     }
     return {
       time: s.time, area, volume, hmax, vmax, vmean: vsum / u.length, exported: s.exported,
-      nodes: s.x.length, triangles: s.tri.length / 3, remeshing: { ...s.remeshing },
+      nodes: s.x.length, triangles: s.tri.length / 3, substeps, remeshing: { ...s.remeshing },
     };
   }
 

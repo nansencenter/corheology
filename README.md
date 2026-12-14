@@ -105,8 +105,11 @@ Done:
 - Stage 3: momentum equation, free drift, closed and open boundaries,
   initial ice from satellite data, live drawing while the model runs.
 - Stage 4: local remeshing with conservative transfer of ice.
+- Stage 5a: sub-stepping. A rheology can ask for N sub-steps per time step:
+  strain rate, stress and velocities are then updated N times on the same mesh
+  before the nodes move (needed for the explicit BBM scheme).
 
-Next: BBM, then contributor tools.
+Next: BBM with the parameters of Ólason et al. (2022), then contributor tools.
 
 Open the page with `#run` at the end of the address to start the model
 straight away.
@@ -143,8 +146,9 @@ Then set the file names in `FILES` at the top of `src/app/main.js`.
 Add a new rheology as one file in `src/rheology/`, starting from
 `src/rheology/_template.js`, add one line to `src/rheology/index.js`, and open
 a pull request. A rheology turns strain rate (and its own memory, such as
-damage) into stress; it does not need to know about the mesh, the boundaries or
-the time stepping. Run `node --test tests/` before submitting.
+damage) into stress; it does not need to know about the mesh or the
+boundaries. A stiff rheology can ask for sub-steps (see `substeps` in the
+template). Run `node --test tests/` before submitting.
 
 ## License
 

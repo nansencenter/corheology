@@ -185,6 +185,18 @@ const syncWind = () => wind.set(num('wind-speed'), num('wind-dir'));
 for (const id of ['wind-speed', 'wind-dir']) $(id).addEventListener('input', syncWind);
 syncWind();
 $('reset-view').addEventListener('click', () => map.reset());
+
+// show or hide the control panel; remembered between visits
+function showPanel(show) {
+  document.body.classList.toggle('panel-hidden', !show);
+  const t = $('panel-toggle');
+  t.setAttribute('aria-expanded', String(show));
+  t.title = show ? 'Hide the control panel' : 'Show the control panel';
+  t.innerHTML = show ? '&rsaquo;' : '&lsaquo;';
+  try { localStorage.setItem('corheology.panel', show ? 'shown' : 'hidden'); } catch { /* private mode */ }
+}
+$('panel-toggle').addEventListener('click', () => showPanel(document.body.classList.contains('panel-hidden')));
+try { if (localStorage.getItem('corheology.panel') === 'hidden') showPanel(false); } catch { /* private mode */ }
 for (const [id, layer] of [['show-sic', 'sic'], ['show-domain', 'domain'], ['show-arrows', 'arrows'],
   ['show-mesh', 'mesh'], ['show-boundary', 'boundary'], ['show-graticule', 'graticule']]) {
   $(id).addEventListener('change', e => { map.layers[layer] = e.target.checked; map.draw(); });

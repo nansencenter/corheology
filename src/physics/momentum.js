@@ -21,6 +21,11 @@ export const PHYSICS = {
   omega: 7.2921e-5,   // 1/s, Earth's rotation rate
 };
 
+// Floors for the lumped node mass and ice area: open-water triangles still
+// carry a little mass so they move along and feel some drag; their ice stays zero.
+export const H_FLOOR = 0.01;   // m, effective thickness used for mass
+export const C_FLOOR = 0.01;   // concentration used for drag
+
 export function windStress(f) {
   const rad = f.windDir * Math.PI / 180;      // direction on the map, clockwise from up
   const ux = f.windSpeed * Math.sin(rad), uy = f.windSpeed * Math.cos(rad);

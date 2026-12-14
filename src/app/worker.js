@@ -22,6 +22,7 @@ function snapshot() {
   const state = {
     x: s.x.slice(), y: s.y.slice(), u: s.u.slice(), v: s.v.slice(),
     tri: s.tri.slice(), c: s.c.slice(), h: s.h.slice(),
+    ...model.fields(),                       // div, shear, sN, tau (and d): see model.js
   };
   waitingForDraw = true; pending = false;
   postMessage({ type: 'snapshot', state, stats: model.stats(), running },

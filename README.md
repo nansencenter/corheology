@@ -14,14 +14,17 @@ code, try a new sea-ice rheology, and propose it through a pull request.
 - **Lagrangian ice.** The ice is a cloud of points that move with the ice and are
   connected into a triangular mesh, as in [neXtSIM](https://github.com/nextsimhub).
 - **Momentum equation (simplified).**
-  `m du/dt = τ_air + τ_water − m f k × u + ∇·σ`
+  `m du/dt = A (τ_air + τ_water) − m f k × u + ∇·(σ H)`, with m = ρ A H
   The terms are wind stress, water drag (ocean currents are zero for now), the
-  Coriolis force and internal stress. Sea-surface tilt and landfast-ice grounding
-  are not included.
-- **Rheology.** The internal stress σ comes from a pluggable rheology module.
-  Planned rheologies:
+  Coriolis force and internal stress acting on the slab thickness H, as in
+  neXtSIM (Ólason et al., 2026, Eq. 1). Sea-surface tilt and landfast-ice
+  grounding are not included.
+- **Rheology.** The internal stress σ comes from a pluggable rheology module:
   1. Free drift (no internal stress)
-  2. BBM, Brittle Bingham–Maxwell, as in neXtSIM v2
+  2. BBM, Brittle Bingham–Maxwell, as in neXtSIM v2 (in progress). Equations
+     from Ólason et al. (2026, GMD, Sect. 3.3), parameters from Ólason et al.
+     (2022, JAMES). Stiff rheologies are stepped with sub-steps short enough
+     for elastic waves to cross the smallest triangle.
 - **Domain.** Built from a satellite sea-ice concentration (SIC) map: water
   within 100 km of ice (SIC > 0) and north of 65°N, keeping the largest
   connected region. Where the domain meets land the boundary is **closed**:
@@ -58,6 +61,9 @@ code, try a new sea-ice rheology, and propose it through a pull request.
 | A | `c` | ice concentration, 0–1 |
 | h | `h` | effective thickness: ice volume per unit area, m (conserved as h × area) |
 | H = h / A | `h / c` | slab thickness: thickness of the ice itself, m |
+| σ | `sxx, syy, sxy` | internal stress, Pa; σN = (σ11 + σ22)/2 (negative: compression), τ = √(¼(σ11 − σ22)² + σ12²) |
+| ε̇ | `exx, eyy, exy` | strain rate, 1/s, with ε̇12 = ½(∂u/∂y + ∂v/∂x) |
+| d | `d` | damage, 0–1 (BBM) |
 
 The map shows the effective thickness. The CS2SMOS input is slab thickness and
 is converted to h = A × H when the model starts.
@@ -108,8 +114,11 @@ Done:
 - Stage 5a: sub-stepping. A rheology can ask for N sub-steps per time step:
   strain rate, stress and velocities are then updated N times on the same mesh
   before the nodes move (needed for the explicit BBM scheme).
+- Stage 5b: BBM elastic and viscous stress with resistance to ridging (no
+  damage yet). Display of divergence and shear strain rates, normal stress σN
+  and shear stress τ.
 
-Next: BBM with the parameters of Ólason et al. (2022), then contributor tools.
+Next: BBM damage (Mohr–Coulomb, stage 5c), then contributor tools.
 
 Open the page with `#run` at the end of the address to start the model
 straight away.

@@ -280,6 +280,8 @@ const ramp = stops => t => {
   return stops[stops.length - 1][1];
 };
 const ICE = ramp([[0, [32, 70, 120]], [0.3, [70, 130, 180]], [0.65, [160, 205, 232]], [1, [250, 252, 255]]]);
+// diverging: blue for negative (convergence, compression), red for positive
+const DIV = ramp([[0, [40, 80, 190]], [0.35, [110, 160, 230]], [0.5, [235, 235, 235]], [0.65, [240, 150, 110]], [1, [200, 40, 40]]]);
 const HOT = ramp([[0, [60, 40, 110]], [0.45, [200, 70, 100]], [0.75, [245, 150, 80]], [1, [255, 235, 150]]]);
 
 const nodeMean = (m, e, f) => {
@@ -297,6 +299,15 @@ export const FIELDS = {
     value: (m, e) => m.c[e] },
   speed: { label: 'Drift speed, m/s', min: 0, max: 0.3, ticks: [0, 0.1, 0.2, 0.3], cmap: HOT,
     value: (m, e) => nodeMean(m, e, i => Math.hypot(m.u[i], m.v[i])) },
+  // strain rates and stress, per element (model.fields()); ε̇12 = ½(∂u/∂y + ∂v/∂x)
+  divergence: { label: 'Divergence rate, 1/day', min: -0.1, max: 0.1, ticks: [-0.1, 0, 0.1], cmap: DIV,
+    value: (m, e) => (m.div ? m.div[e] * 86400 : 0) },
+  shear: { label: 'Shear strain rate, 1/day', min: 0, max: 0.2, ticks: [0, 0.1, 0.2], cmap: HOT,
+    value: (m, e) => (m.shear ? m.shear[e] * 86400 : 0) },
+  normal: { label: 'Normal stress σN, kPa (< 0: compression)', min: -100, max: 100, ticks: [-100, 0, 100], cmap: DIV,
+    value: (m, e) => (m.sN ? m.sN[e] / 1e3 : 0) },
+  shearStress: { label: 'Shear stress τ, kPa', min: 0, max: 100, ticks: [0, 50, 100], cmap: HOT,
+    value: (m, e) => (m.tau ? m.tau[e] / 1e3 : 0) },
 };
 
 function makeImage(grid, color) {

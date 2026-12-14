@@ -156,6 +156,7 @@ function show(state, s) {
     ['Largest effective thickness', fmt(s.hmax, 'm', 1)],
     ['Drift speed mean / max', `${fmt(s.vmean, '', 2)} / ${fmt(s.vmax, 'm/s', 2)}`],
     ['Nodes / triangles', `${fmt(s.nodes)} / ${fmt(s.triangles)}`],
+    ...(s.substeps > 1 ? [['Sub-steps per time step', fmt(s.substeps)]] : []),
     ['Remeshing: collapses', fmt(s.remeshing.collapses)],
     ['splits / flips / trims', `${fmt(s.remeshing.splits)} / ${fmt(s.remeshing.flips)} / ${fmt(s.remeshing.trims)}`],
   ]);

@@ -4,7 +4,8 @@
 //   c   ice concentration, 0..1 (per triangle)
 //   h   effective thickness = ice volume per unit area, m (per triangle);
 //       h × area is the ice volume, which the model conserves
-//   h / c   slab thickness: thickness of the ice itself, m
+//   h / c   slab thickness: thickness of the ice itself, m; the internal
+//           force is ∇·(σ h/c), as in neXtSIM (Ólason et al., 2026, Eq. 1)
 //   u, v    velocity of the nodes, m/s
 //
 // One time step dt:
@@ -28,12 +29,11 @@
 // would turn a triangle inside out. A real rheology (BBM) resists pile-up itself.
 
 import { geometry, strainRate, internalForce, lump } from '../numerics/fem.js';
-import { solveVelocity, coriolis, PHYSICS } from '../physics/momentum.js';
+import { solveVelocity, coriolis, PHYSICS, H_FLOOR, C_FLOOR } from '../physics/momentum.js';
 import { CLOSED } from '../mesh/generate.js';
 import { remesh, needsRemesh, REMESH_DEFAULTS } from '../mesh/remesh.js';
 
-const H_FLOOR = 0.01;   // m: open-water triangles still carry a little mass so they move along
-const C_FLOOR = 0.01;   // and feel some drag; their ice stays zero
+const MAX_SUBSTEPS = 5000;
 
 export function createModel(mesh, ice, inside, rheology, opts = {}) {
   const N = mesh.x.length, ne = mesh.tri.length / 3;
@@ -72,6 +72,7 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
     const F = n => new Float64Array(n);
     return {
       exx: F(ne), eyy: F(ne), exy: F(ne), sxx: F(ne), syy: F(ne), sxy: F(ne), oldArea: F(ne),
+      hs: F(ne), alt: F(ne),
       fx: F(nn), fy: F(nn), mass: F(nn), iceArea: F(nn), cor: F(nn), ox: F(nn), oy: F(nn),
       gone: new Uint8Array(ne), used: new Int32Array(nn),
     };
@@ -90,10 +91,24 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
     for (let i = 0; i < nn; i++) mass[i] *= PHYSICS.rhoIce;
     lump(tri, g.area, c, iceArea, C_FLOOR);
     coriolis(x, y, cor);
+    const hs = buf.hs;                                // slab thickness, 0 in open water
+    for (let e = 0; e < ne; e++) hs[e] = c[e] > 0 ? h[e] / c[e] : 0;
 
     // 2-3. sub-steps: stress, internal force, velocities
     const rh = s.rheology;
-    substeps = Math.max(1, Math.round(rh.substeps?.({ dt, p: params, dx: hRes }) ?? 1));
+    if (rh.substeps) {
+      // smallest altitude of each triangle (2 × area / longest edge): the
+      // distance a wave must cross, for the rheology's stability limit
+      const alt = buf.alt;
+      for (let e = 0; e < ne; e++) {
+        const a = tri[3 * e], b = tri[3 * e + 1], d = tri[3 * e + 2];
+        const l2 = Math.max((x[b] - x[a]) ** 2 + (y[b] - y[a]) ** 2,
+          (x[d] - x[b]) ** 2 + (y[d] - y[b]) ** 2, (x[a] - x[d]) ** 2 + (y[a] - y[d]) ** 2);
+        alt[e] = 2 * g.area[e] / Math.sqrt(l2);
+      }
+      const n = rh.substeps({ dt, p: params, dx: hRes, ne, alt, c, h, state: s.rstate });
+      substeps = Math.min(MAX_SUBSTEPS, Math.max(1, Math.ceil(n)));
+    } else substeps = 1;
     const dts = dt / substeps;
     const ctx = {
       ne, dt: dts, p: params, state: s.rstate, h, c, area: g.area,
@@ -104,7 +119,7 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
       strainRate(u, v, tri, g, ctx.exx, ctx.eyy, ctx.exy);
       rh.stress(ctx);
       fx.fill(0); fy.fill(0);
-      internalForce(tri, g, h, ctx.sxx, ctx.syy, ctx.sxy, fx, fy);
+      internalForce(tri, g, hs, ctx.sxx, ctx.syy, ctx.sxy, fx, fy);
       solveVelocity(nodes, forcing, dts);
     }
 
@@ -231,6 +246,30 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
     s.rstate = r.createState(s.tri.length / 3, params);
   }
 
+  // Fields for display, per element (Float32Array):
+  //   div    divergence ε̇11 + ε̇22, 1/s
+  //   shear  maximum shear strain rate √((ε̇11 − ε̇22)² + 4 ε̇12²), 1/s
+  //   sN     normal stress (σ11 + σ22)/2, Pa (negative = compression)
+  //   tau    shear stress √(¼(σ11 − σ22)² + σ12²), Pa
+  //   d      damage (if the rheology has it)
+  // Strain rates come from the current velocities; stress is the rheology's
+  // last output.
+  function fields() {
+    const { u, v, tri, g, buf } = s, ne = tri.length / 3;
+    const { exx, eyy, exy } = buf;
+    const { sxx, syy, sxy } = s.rstate.sxx ? s.rstate : buf;   // rheology memory survives remeshing
+    strainRate(u, v, tri, g, exx, eyy, exy);
+    const out = { div: new Float32Array(ne), shear: new Float32Array(ne), sN: new Float32Array(ne), tau: new Float32Array(ne) };
+    for (let e = 0; e < ne; e++) {
+      out.div[e] = exx[e] + eyy[e];
+      out.shear[e] = Math.sqrt((exx[e] - eyy[e]) ** 2 + 4 * exy[e] ** 2);
+      out.sN[e] = 0.5 * (sxx[e] + syy[e]);
+      out.tau[e] = Math.sqrt(0.25 * (sxx[e] - syy[e]) ** 2 + sxy[e] ** 2);
+    }
+    if (s.rstate.d) out.d = Float32Array.from(s.rstate.d);
+    return out;
+  }
+
   function stats() {
     const { g, c, h, u, v } = s;
     let area = 0, volume = 0, hmax = 0, vmax = 0, vsum = 0;   // hmax: largest effective thickness
@@ -247,5 +286,5 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
     };
   }
 
-  return { state: s, step, stats, setRheology, setOptions };
+  return { state: s, step, stats, fields, setRheology, setOptions };
 }

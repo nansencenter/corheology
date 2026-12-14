@@ -29,9 +29,10 @@ export default {
   // stiff rheologies (elastic waves, as in BBM) need sub-steps much shorter
   // than the model step dt; each sub-step recomputes strain rate, stress and
   // node velocities on the same mesh, and stress() gets dt / N as ctx.dt.
-  // Called once per step with dt (s), p (parameters) and dx (mesh resolution, m).
-  // Leave out for one sub-step.
-  substeps({ dt, p, dx }) { return 1; },
+  // Called once per step with dt (s), p (parameters), dx (nominal mesh
+  // resolution, m), and per element (length ne): alt (smallest altitude of the
+  // triangle, m), c, h, and state. Leave out for one sub-step.
+  substeps({ dt, p, dx, ne, alt, c, h, state }) { return 1; },
 
   // Optional. Set true only if the rheology gives no resistance to
   // compression (like free drift): the model then stops nodes that would pile
@@ -50,7 +51,8 @@ export default {
   //   area            element area, m²
   // and also: ne, dt (s, the sub-step), p (parameter values by name), state (from createState).
   // Write the vertically averaged stress (Pa) into ctx.sxx, ctx.syy, ctx.sxy.
-  // The model turns it into nodal forces as ∇·(h σ).
+  // The model turns it into nodal forces as ∇·(σ h/c), h/c = slab thickness.
+  // If the state has a damage array `d`, the Display tab can show it.
   stress(ctx) {
     const { ne, exx, eyy, exy, dt, p, state } = ctx;
     for (let e = 0; e < ne; e++) {

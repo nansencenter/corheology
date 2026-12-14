@@ -10,7 +10,7 @@ body {
   color: #e8f0f5;
 }
 #map-pane { position: relative; display: grid; place-items: center; }
-#map { position: absolute; inset: 0; width: 100%; height: 100%; }
+#map { position: absolute; inset: 0; width: 100%; height: 100%; cursor: grab; }
 #map-note { opacity: .6; z-index: 1; }
 #map-note:empty { display: none; }
 #key, #probe, #credit, #run-stats {
@@ -71,6 +71,10 @@ body {
   border: 1px solid #1677b5; background: #fff; color: #1677b5;
 }
 #controls #run { background: #1677b5; color: #fff; }
+#reset-view {
+  justify-self: start; font: inherit; padding: 6px 12px; border-radius: 4px; cursor: pointer;
+  border: 1px solid #1677b5; background: #fff; color: #1677b5;
+}
 #controls button:disabled { opacity: .4; cursor: default; }
 
 @media (max-width: 720px) {

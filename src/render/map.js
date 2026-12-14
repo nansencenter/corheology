@@ -2,6 +2,7 @@
 // graticule, and the running model (ice fields on the moving mesh, drift arrows).
 // Everything is drawn in model coordinates (LAEA x, y in metres) through one
 // view transform, so later layers (mesh, ice fields) can reuse `view`.
+// The view can be zoomed (wheel, pinch) and panned (drag); double-click resets.
 
 import { LAND, fromLatLon } from '../geo/grid.js';
 import { CLOSED } from '../mesh/generate.js';
@@ -19,6 +20,10 @@ export function createMap(canvas) {
     boundary: true, graticule: true,
   };
   const view = { cx: 0, cy: 0, scale: 1 }; // metres -> CSS px
+  // user zoom and pan: `zoom` times the whole-Arctic scale, `center` = model
+  // point (m) at the middle of the canvas
+  const user = { zoom: 1, center: [0, 0] };
+  const ZOOM_MIN = 0.5, ZOOM_MAX = 200;
 
   function setData(g, d, coastRings, m) {
     if (g !== grid) { grid = g; sicImage = makeSicImage(g); }
@@ -30,16 +35,27 @@ export function createMap(canvas) {
   // live model state: { x, y, u, v, tri, c, h }
   function setModel(state) { model = state; draw(); }
 
+  const R_FIT = -fromLatLon(62, 0)[1];     // whole view: a little beyond 65N
   function fit() {
     const { width, height } = canvas.getBoundingClientRect();
-    const r = fromLatLon(62, 0)[1] * -1; // show a little beyond 65N
-    view.scale = Math.min(width, height) / (2 * r);
-    view.cx = width / 2; view.cy = height / 2;
+    view.scale = Math.min(width, height) / (2 * R_FIT) * user.zoom;
+    view.cx = width / 2 - user.center[0] * view.scale;
+    view.cy = height / 2 + user.center[1] * view.scale;
   }
 
   const sx = x => view.cx + x * view.scale;
   const sy = y => view.cy - y * view.scale;
   const toModel = (px, py) => [(px - view.cx) / view.scale, (view.cy - py) / view.scale];
+
+  // visible part of the model plane (m), with a margin, for skipping off-screen triangles
+  let vis = { x0: -Infinity, x1: Infinity, y0: -Infinity, y1: Infinity };
+  function visibleBox(width, height) {
+    const m = 20, [x0, y1] = toModel(-m, -m), [x1, y0] = toModel(width + m, height + m);
+    vis = { x0, x1, y0, y1 };
+  }
+  const offscreen = (x, y, a, b, c) =>
+    (x[a] < vis.x0 && x[b] < vis.x0 && x[c] < vis.x0) || (x[a] > vis.x1 && x[b] > vis.x1 && x[c] > vis.x1) ||
+    (y[a] < vis.y0 && y[b] < vis.y0 && y[c] < vis.y0) || (y[a] > vis.y1 && y[b] > vis.y1 && y[c] > vis.y1);
 
   function draw() {
     const dpr = devicePixelRatio || 1;
@@ -47,6 +63,7 @@ export function createMap(canvas) {
     canvas.width = Math.round(width * dpr); canvas.height = Math.round(height * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     fit();
+    visibleBox(width, height);
     ctx.fillStyle = `rgb(${C.ocean})`;
     ctx.fillRect(0, 0, width, height);
     if (!grid) return;
@@ -74,6 +91,7 @@ export function createMap(canvas) {
     const bins = Array.from({ length: NB }, () => []);
     for (let e = 0; e < ne; e++) {
       if (!(model.c[e] > 0)) continue;           // open water: show the ocean
+      if (offscreen(x, y, tri[3 * e], tri[3 * e + 1], tri[3 * e + 2])) continue;
       const t = (F.value(model, e) - F.min) / (F.max - F.min);
       bins[Math.max(0, Math.min(NB - 1, Math.floor(t * NB)))].push(e);
     }
@@ -125,6 +143,7 @@ export function createMap(canvas) {
     for (let i = 0; i < x.length; i++) {
       if (!hasIce[i]) continue;
       const px = sx(x[i]), py = sy(y[i]);
+      if (x[i] < vis.x0 || x[i] > vis.x1 || y[i] < vis.y0 || y[i] > vis.y1) continue;
       const key = `${Math.floor(px / cell)},${Math.floor(py / cell)}`;
       if (seen.has(key)) continue;
       seen.add(key);
@@ -164,6 +183,9 @@ export function createMap(canvas) {
     for (let k0 = 0; k0 < E.length; k0 += 2 * CHUNK) {
       ctx.beginPath();
       for (let k = k0; k < Math.min(E.length, k0 + 2 * CHUNK); k += 2) {
+        const a = E[k], b = E[k + 1];
+        if ((x[a] < vis.x0 && x[b] < vis.x0) || (x[a] > vis.x1 && x[b] > vis.x1) ||
+          (y[a] < vis.y0 && y[b] < vis.y0) || (y[a] > vis.y1 && y[b] > vis.y1)) continue;
         ctx.moveTo(sx(x[E[k]]), sy(y[E[k]])); ctx.lineTo(sx(x[E[k + 1]]), sy(y[E[k + 1]]));
       }
       ctx.stroke();
@@ -264,7 +286,67 @@ export function createMap(canvas) {
   const ro = new ResizeObserver(() => draw());
   ro.observe(canvas);
 
-  return { setData, setModel, draw, layers, view, toModel };
+  // --- zoom and pan --------------------------------------------------------
+  let frame = 0;
+  const redraw = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; draw(); }); };
+  const local = e => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+
+  // zoom by factor f keeping the model point under screen point (px, py) in place
+  function zoomAt(px, py, f) {
+    const [mx, my] = toModel(px, py);
+    user.zoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, user.zoom * f));
+    fit();
+    const [nx, ny] = toModel(px, py);
+    user.center[0] += mx - nx; user.center[1] += my - ny;
+    clampCenter(); redraw();
+  }
+  function panBy(dpx, dpy) {
+    user.center[0] -= dpx / view.scale; user.center[1] += dpy / view.scale;
+    clampCenter(); redraw();
+  }
+  // keep the view centre within the map
+  function clampCenter() {
+    const r = 1.5 * R_FIT;
+    user.center = user.center.map(v => Math.max(-r, Math.min(r, v)));
+  }
+  function reset() { user.zoom = 1; user.center = [0, 0]; redraw(); }
+
+  canvas.style.touchAction = 'none';
+  canvas.addEventListener('wheel', e => {
+    e.preventDefault();
+    const [px, py] = local(e);
+    zoomAt(px, py, Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0015)));
+  }, { passive: false });
+
+  const pointers = new Map();                  // pointerId -> last [x, y]
+  let pinch = 0;                               // distance between two pointers
+  canvas.addEventListener('pointerdown', e => {
+    canvas.setPointerCapture(e.pointerId);
+    pointers.set(e.pointerId, local(e));
+    canvas.style.cursor = 'grabbing';
+    if (pointers.size === 2) { const [a, b] = [...pointers.values()]; pinch = Math.hypot(a[0] - b[0], a[1] - b[1]); }
+  });
+  canvas.addEventListener('pointermove', e => {
+    if (!pointers.has(e.pointerId)) return;
+    const p = local(e), q = pointers.get(e.pointerId);
+    pointers.set(e.pointerId, p);
+    if (pointers.size === 1) panBy(p[0] - q[0], p[1] - q[1]);
+    else if (pointers.size === 2) {
+      const [a, b] = [...pointers.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+      panBy((p[0] - q[0]) / 2, (p[1] - q[1]) / 2);
+      if (pinch > 0) zoomAt((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, d / pinch);
+      pinch = d;
+    }
+  });
+  const up = e => {
+    pointers.delete(e.pointerId); pinch = 0;
+    if (!pointers.size) canvas.style.cursor = '';
+  };
+  canvas.addEventListener('pointerup', up);
+  canvas.addEventListener('pointercancel', up);
+  canvas.addEventListener('dblclick', reset);
+
+  return { setData, setModel, draw, layers, view, toModel, reset };
 }
 
 const rgb = c => `rgb(${c[0]},${c[1]},${c[2]})`;

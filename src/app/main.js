@@ -174,6 +174,7 @@ for (const id of ['wind-speed', 'wind-dir', 'ca', 'cw', 'dt', 'steps-per-frame',
   $(id).addEventListener('change', sendSettings);
 
 $('field').addEventListener('change', e => { map.layers.field = e.target.value; map.draw(); });
+$('reset-view').addEventListener('click', () => map.reset());
 for (const [id, layer] of [['show-sic', 'sic'], ['show-domain', 'domain'], ['show-arrows', 'arrows'],
   ['show-mesh', 'mesh'], ['show-boundary', 'boundary'], ['show-graticule', 'graticule']]) {
   $(id).addEventListener('change', e => { map.layers[layer] = e.target.checked; map.draw(); });

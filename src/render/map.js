@@ -132,16 +132,35 @@ export function createMap(canvas) {
     ctx.stroke();
   }
 
+  // Each edge once, stroked in chunks: Chrome is very slow at stroking one huge
+  // semi-transparent path (≈150 ms for 11k triangles), Safari much less so.
+  let edgeCache = { key: '', list: null };
+  function uniqueEdges(tri) {
+    let sum = 0;
+    for (let k = 0; k < tri.length; k += 97) sum += tri[k];
+    const key = `${tri.length}:${sum}`;
+    if (edgeCache.key === key) return edgeCache.list;
+    const seen = new Set(), list = [];
+    for (let k = 0; k < tri.length; k += 3)
+      for (let e = 0; e < 3; e++) {
+        const a = tri[k + e], b = tri[k + (e + 1) % 3];
+        const id = a < b ? a * 1048576 + b : b * 1048576 + a;
+        if (!seen.has(id)) { seen.add(id); list.push(a, b); }
+      }
+    edgeCache = { key, list: Uint32Array.from(list) };
+    return edgeCache.list;
+  }
+
   function drawMesh(m) {
-    const { x, y, tri } = m;
+    const { x, y } = m, E = uniqueEdges(m.tri), CHUNK = 2000;
     ctx.strokeStyle = C.mesh; ctx.lineWidth = 0.6;
-    ctx.beginPath();
-    for (let k = 0; k < tri.length; k += 3) {
-      const a = tri[k], b = tri[k + 1], c = tri[k + 2];
-      ctx.moveTo(sx(x[a]), sy(y[a])); ctx.lineTo(sx(x[b]), sy(y[b]));
-      ctx.lineTo(sx(x[c]), sy(y[c])); ctx.closePath();
+    for (let k0 = 0; k0 < E.length; k0 += 2 * CHUNK) {
+      ctx.beginPath();
+      for (let k = k0; k < Math.min(E.length, k0 + 2 * CHUNK); k += 2) {
+        ctx.moveTo(sx(x[E[k]]), sy(y[E[k]])); ctx.lineTo(sx(x[E[k + 1]]), sy(y[E[k + 1]]));
+      }
+      ctx.stroke();
     }
-    ctx.stroke();
   }
 
   // boundary edges of the mesh, coloured by type

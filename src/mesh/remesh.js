@@ -57,27 +57,52 @@ export function remesh(m, h, opts = {}, conserved = ['c', 'h']) {
   const names = Object.keys(m.fields);
   const cons = names.map(n => conserved.includes(n));
   const T = [];                                     // { v: [a, b, c], f: [...], alive }
-  const star = Array.from({ length: X.length }, () => new Set());
-  for (let e = 0; e < m.tri.length / 3; e++) addTri([m.tri[3 * e], m.tri[3 * e + 1], m.tri[3 * e + 2]],
-    names.map(n => m.fields[n][e]));
+  const ne0 = m.tri.length / 3, n0 = X.length;
+  for (let e = 0; e < ne0; e++) T.push({ v: [m.tri[3 * e], m.tri[3 * e + 1], m.tri[3 * e + 2]],
+    f: names.map(n => m.fields[n][e]), alive: true });
+  // star of a node = set of its alive triangles. Building a Set for every node
+  // is slow on a large mesh, and only a few nodes are touched, so the input
+  // mesh's stars are kept in compact arrays (first, list) and a node's Set is
+  // made on first use by S(n).
+  const first = new Int32Array(n0 + 1), list = new Int32Array(3 * ne0);
+  for (let k = 0; k < 3 * ne0; k++) first[m.tri[k] + 1]++;
+  for (let i = 0; i < n0; i++) first[i + 1] += first[i];
+  const fill = first.slice(0, n0);
+  for (let k = 0; k < 3 * ne0; k++) list[fill[m.tri[k]]++] = (k / 3) | 0;
+  const star = new Array(n0);                       // Set, or undefined if not touched yet
+  const S = n => star[n] ?? (star[n] = new Set(list.subarray(first[n], first[n + 1])));
+  const degree = n => (star[n] ? star[n].size : first[n + 1] - first[n]);
   const stats = { collapses: 0, splits: 0, flips: 0, trims: 0 };
 
   function addTri(v, f) {
     const t = T.length;
     T.push({ v, f, alive: true });
-    for (const n of v) star[n].add(t);
+    for (const n of v) S(n).add(t);
     return t;
   }
   const area = ([a, b, c]) => ((X[b] - X[a]) * (Y[c] - Y[a]) - (X[c] - X[a]) * (Y[b] - Y[a])) / 2;
-  const len = (a, b) => Math.hypot(X[b] - X[a], Y[b] - Y[a]);
-  const edgeTris = (a, b) => [...star[a]].filter(t => star[b].has(t));
-  const neighbours = n => { const s = new Set(); for (const t of star[n]) for (const k of T[t].v) if (k !== n) s.add(k); return s; };
+  const len = (a, b) => { const dx = X[b] - X[a], dy = Y[b] - Y[a]; return Math.sqrt(dx * dx + dy * dy); };
+  const edgeTris = (a, b) => [...S(a)].filter(t => S(b).has(t));
+  const neighbours = n => { const s = new Set(); for (const t of S(n)) for (const k of T[t].v) if (k !== n) s.add(k); return s; };
   const onBoundary = n => [...neighbours(n)].some(k => edgeTris(n, k).length === 1);
   const minAngle = v => {
     const [a, b, c] = v, A = len(b, c), B = len(c, a), C = len(a, b);
     const ang = (p, q, r) => Math.acos(Math.max(-1, Math.min(1, (q * q + r * r - p * p) / (2 * q * r))));
     return Math.min(ang(A, B, C), ang(B, C, A), ang(C, A, B)) * RAD;
   };
+  // fast test: has the triangle an angle below `deg`, i.e. a cosine above
+  // cos(deg)? A triangle with a zero-length edge counts as yes.
+  const angleBelow = (v, cosMax) => {
+    const [a, b, c] = v;
+    const ab = (X[b] - X[a]) ** 2 + (Y[b] - Y[a]) ** 2;
+    const bc = (X[c] - X[b]) ** 2 + (Y[c] - Y[b]) ** 2;
+    const ca = (X[a] - X[c]) ** 2 + (Y[a] - Y[c]) ** 2;
+    // angle opposite r between sides p, q: cos = (p² + q² − r²) / (2 p q), squared lengths here
+    const test = (r, p, q) => { const d = 2 * Math.sqrt(p * q); return !(d > 0) || p + q - r > cosMax * d; };
+    return test(ab, bc, ca) || test(bc, ca, ab) || test(ca, ab, bc);
+  };
+  const cosSliver = Math.cos(o.sliverAngle / RAD), cosFlat = Math.cos(o.sliverAngle / 2 / RAD);
+  const cosMin = Math.cos(o.minAngle / RAD);
 
   // replace triangles `old` (indices) by triangles with vertex lists `nv`;
   // returns false (and changes nothing) if the ice could not be conserved
@@ -109,21 +134,21 @@ export function remesh(m, h, opts = {}, conserved = ['c', 'h']) {
     });
     if (scale.some(Number.isNaN)) return false;
     nf.forEach(f => scale.forEach((r, k) => { f[k] *= r; }));
-    for (const t of old) { T[t].alive = false; for (const n of T[t].v) star[n].delete(t); }
+    for (const t of old) { T[t].alive = false; for (const n of T[t].v) S(n).delete(t); }
     nv.forEach((v, i) => addTri(v, nf[i]));
     return true;
   }
 
   // b disappears into a (a keeps its position and velocity)
   function collapse(a, b) {
-    if (F[b] || !star[a].size || !star[b].size) return false;
+    if (F[b] || !degree(a) || !degree(b)) return false;
     const shared = edgeTris(a, b);
     if (!shared.length) return false;
     // link condition: a and b share only the opposite corners of their common triangles
     const opp = new Set(shared.map(t => T[t].v.find(n => n !== a && n !== b)));
     const na = neighbours(a);
     for (const k of neighbours(b)) if (k !== a && na.has(k) && !opp.has(k)) return false;
-    const cavity = [...star[b]];
+    const cavity = [...S(b)];
     const nv = cavity.filter(t => !shared.includes(t)).map(t => T[t].v.map(n => (n === b ? a : n)));
     if (nv.some(v => area(v) < minArea)) return false;
     // moving an outline node changes the mesh footprint: allow only a small change
@@ -163,7 +188,7 @@ export function remesh(m, h, opts = {}, conserved = ['c', 'h']) {
     const i1 = t1.findIndex((n, k) => n === a && t1[(k + 1) % 3] === b);
     const [P, Q] = i1 >= 0 ? [t1, t2] : [t2, t1];
     const c = P.find(n => n !== a && n !== b), d = Q.find(n => n !== a && n !== b);
-    if (c === d || star[c].size === 0 || neighbours(c).has(d)) return false;
+    if (c === d || degree(c) === 0 || neighbours(c).has(d)) return false;
     const nv = [[a, d, c], [d, b, c]];
     if (nv.some(v => area(v) < minArea)) return false;
     const before = Math.min(minAngle(P), minAngle(Q)), after = Math.min(minAngle(nv[0]), minAngle(nv[1]));
@@ -176,7 +201,7 @@ export function remesh(m, h, opts = {}, conserved = ['c', 'h']) {
   // would removing triangle t split the triangles around node w into two fans
   // that touch only at w?
   function pinches(w, t) {
-    const fan = [...star[w]].filter(k => k !== t);
+    const fan = [...S(w)].filter(k => k !== t);
     if (!fan.length) return false;
     const seen = new Set([fan[0]]), stack = [fan[0]];
     while (stack.length) {
@@ -212,47 +237,52 @@ export function remesh(m, h, opts = {}, conserved = ['c', 'h']) {
       nbrs.forEach((n, i) => { T[n].f[f] += amount * (nA[i] / total) / nA[i]; });
     });
     T[t].alive = false;
-    for (const n of v) star[n].delete(t);
+    for (const n of v) S(n).delete(t);
     stats.trims++;
     return true;
   }
 
-  const edges = () => {
-    const seen = new Set(), list = [];
-    T.forEach(t => {
-      if (!t.alive) return;
+  // unique edges [a, b, length] whose length passes `keep`. Each interior edge
+  // is seen from both its triangles; the length test comes first so that only
+  // the few candidate edges are deduplicated, by a numeric key a × N + b.
+  const edges = keep => {
+    const N = X.length, seen = new Set(), list = [];
+    for (const t of T) {
+      if (!t.alive) continue;
       for (let k = 0; k < 3; k++) {
-        const a = t.v[k], b = t.v[(k + 1) % 3], id = a < b ? `${a},${b}` : `${b},${a}`;
-        if (!seen.has(id)) { seen.add(id); list.push([a, b, len(a, b)]); }
+        const a = t.v[k], b = t.v[(k + 1) % 3], l = len(a, b);
+        if (!keep(l)) continue;
+        const id = a < b ? a * N + b : b * N + a;
+        if (!seen.has(id)) { seen.add(id); list.push([a, b, l]); }
       }
-    });
+    }
     return list;
   };
 
   // 1. collapse short edges (shortest first) and the shortest edge of each sliver
-  const short = edges().filter(e => e[2] < lmin);
+  const short = edges(l => l < lmin);
   for (const t of T) {
-    if (!t.alive || minAngle(t.v) >= o.sliverAngle) continue;
+    if (!t.alive || !angleBelow(t.v, cosSliver)) continue;
     const [a, b, c] = t.v;
     short.push([[a, b, len(a, b)], [b, c, len(b, c)], [c, a, len(c, a)]].sort((p, q) => p[2] - q[2])[0]);
   }
   for (const [a, b, l0] of short.sort((p, q) => p[2] - q[2])) {
-    if (!star[a].size || !star[b].size || !edgeTris(a, b).length || len(a, b) > l0) continue;
+    if (!degree(a) || !degree(b) || !edgeTris(a, b).length || len(a, b) > l0) continue;
     // [keep, drop]: prefer keeping fixed and outline nodes, dropping interior ones
     const score = ([k, d]) => (F[k] ? 4 : 0) + (onBoundary(k) ? 2 : 0) - (onBoundary(d) ? 1 : 0);
     const options = [[a, b], [b, a]].filter(([, d]) => !F[d]).sort((p, q) => score(q) - score(p));
     for (const [keep, drop] of options) if (collapse(keep, drop)) break;
   }
   // 1b. trim flat slivers left on the outline
-  for (let t = 0; t < T.length; t++) if (T[t].alive && minAngle(T[t].v) < o.sliverAngle / 2) trim(t);
+  for (let t = 0; t < T.length; t++) if (T[t].alive && angleBelow(T[t].v, cosFlat)) trim(t);
   // 2. split long edges, longest first
-  for (const [a, b] of edges().filter(e => e[2] > lmax).sort((p, q) => q[2] - p[2]))
-    if (star[a].size && star[b].size && len(a, b) > lmax) split(a, b);
+  for (const [a, b] of edges(l => l > lmax).sort((p, q) => q[2] - p[2]))
+    if (degree(a) && degree(b) && len(a, b) > lmax) split(a, b);
   // 3. flip edges of poorly shaped triangles
   for (let sweep = 0; sweep < 4; sweep++) {
     let n = 0;
     for (let t = 0; t < T.length; t++) {
-      if (!T[t].alive || minAngle(T[t].v) >= o.minAngle) continue;
+      if (!T[t].alive || !angleBelow(T[t].v, cosMin)) continue;
       const v = T[t].v;
       for (let k = 0; k < 3 && T[t].alive; k++) if (flip(v[k], v[(k + 1) % 3])) n++;
     }
@@ -262,7 +292,7 @@ export function remesh(m, h, opts = {}, conserved = ['c', 'h']) {
   // compact
   const map = new Int32Array(X.length).fill(-1);
   let nn = 0;
-  for (let i = 0; i < X.length; i++) if (star[i].size) map[i] = nn++;
+  for (let i = 0; i < X.length; i++) if (degree(i)) map[i] = nn++;
   const alive = T.filter(t => t.alive);
   const out = {
     x: new Float64Array(nn), y: new Float64Array(nn), u: new Float64Array(nn), v: new Float64Array(nn),

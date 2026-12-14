@@ -47,9 +47,9 @@
       <input id="dt" type="number" value="900" min="10" max="7200" step="10">
       <label for="steps-per-frame">Time steps per screen update</label>
       <input id="steps-per-frame" type="number" value="4" min="1" max="200" step="1">
-      <label for="min-area">Free drift: smallest triangle area, % of initial</label>
-      <input id="min-area" type="number" value="10" min="1" max="90" step="1">
-      <p class="hint">Without internal stress nothing stops ice squeezing into the coast. A node stops when moving it would shrink a triangle below this size, so ice piles up at most 100/this times thicker.</p>
+      <label for="max-pile">Free drift: thickest pile-up, m</label>
+      <input id="max-pile" type="number" value="20" min="2" max="100" step="1">
+      <p class="hint">Without internal stress nothing stops ice squeezing into the coast. A node stops when moving it would make the ice in a triangle thicker than this.</p>
     </section>
     <section class="tab" id="tab-forcing" hidden>
       <label for="wind-speed">Wind speed, m/s</label>
@@ -80,7 +80,17 @@
       <label for="seed">Random seed for node placement</label>
       <input id="seed" type="number" value="1" min="1" step="1">
       <dl id="mesh-stats"></dl>
-      <p class="hint">Remeshing thresholds come in stage 4.</p>
+      <h2>Remeshing while running</h2>
+      <label class="check"><input type="checkbox" id="remesh-on" checked> Repair the mesh as it deforms</label>
+      <label for="remesh-min">Collapse edges shorter than, % of resolution</label>
+      <input id="remesh-min" type="number" value="50" min="10" max="90" step="5">
+      <label for="remesh-max">Split edges longer than, % of resolution</label>
+      <input id="remesh-max" type="number" value="180" min="120" max="400" step="10">
+      <label for="remesh-angle">Flip edges of triangles with an angle below, °</label>
+      <input id="remesh-angle" type="number" value="20" min="5" max="40" step="1">
+      <label for="remesh-every">Check the mesh every, time steps</label>
+      <input id="remesh-every" type="number" value="8" min="1" max="100" step="1">
+      <p class="hint">Collapse, split, flip and trim act on a few triangles at a time; ice area and volume are moved to the new triangles exactly (polygon overlap). Land nodes never move.</p>
       <h2>Initial ice</h2>
       <p class="hint" id="init-source"></p>
       <label for="h-min">Minimum ice thickness where SIC &gt; 0, m</label>

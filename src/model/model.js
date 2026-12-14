@@ -9,14 +9,17 @@
 //      c is capped at 1 (extra volume piles up as thicker ice)
 //   6. triangles whose centre has left the domain through an open boundary are
 //      removed, with their ice ("exported")
+//   7. if triangles have become too small, too large or too thin, the mesh is
+//      repaired locally (mesh/remesh.js), moving ice conservatively
 //
 // Free drift has no stress to stop ice pushing into the coast, so step 4 also
-// stops nodes that would squeeze a triangle below `minAreaFrac` of its initial
-// area or turn it inside out. A real rheology (BBM) provides this resistance.
+// stops nodes that would make ice in a triangle thicker than `maxPile`, or
+// turn a triangle inside out. A real rheology (BBM) provides this resistance.
 
 import { geometry, strainRate, internalForce, lump } from '../numerics/fem.js';
 import { solveVelocity, PHYSICS } from '../physics/momentum.js';
 import { CLOSED } from '../mesh/generate.js';
+import { remesh, needsRemesh, REMESH_DEFAULTS } from '../mesh/remesh.js';
 
 const H_FLOOR = 0.01;   // m: open-water triangles still carry a little mass so they move along
 const C_FLOOR = 0.01;   // and feel some drag; their ice stays zero
@@ -29,17 +32,20 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
     fixed: Uint8Array.from(mesh.bnd, b => (b === CLOSED ? 1 : 0)),
     tri: Uint32Array.from(mesh.tri),
     c: Float64Array.from(ice.c), h: Float64Array.from(ice.h),
-    area0: new Float64Array(ne),
     time: 0,
     exported: { area: 0, volume: 0 },
+    remeshing: { passes: 0, collapses: 0, splits: 0, flips: 0, trims: 0 },
   };
   s.g = alloc(ne);
   s.buf = buffers(N, ne);
   geometry(s.x, s.y, s.tri, s.g);
-  s.area0.set(s.g.area);
   s.rheology = rheology;
   s.rstate = rheology.createState(ne, opts.params ?? {});
-  const minAreaFrac = opts.minAreaFrac ?? 0.1;
+  let maxPile = opts.maxPile ?? 20;                   // m
+  const hRes = opts.h ?? mesh.h ?? 50e3;              // mesh resolution, m
+  const minArea = 0.01 * hRes * hRes * Math.sqrt(3) / 4;
+  let remeshOpts = { ...REMESH_DEFAULTS, ...opts.remesh }, remeshOn = opts.remeshOn ?? true;
+  let quietSteps = 0;                                 // back-off after a pass that changed nothing
 
   function alloc(n) {
     return { area: new Float64Array(n), nx: new Float64Array(3 * n), ny: new Float64Array(3 * n) };
@@ -77,7 +83,8 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
     lump(tri, g.area, c, iceArea, C_FLOOR);
     solveVelocity({ x, y, u, v, mass, iceArea, fx, fy, fixed: s.fixed }, forcing, dt);
 
-    // 4. move nodes, stopping those that would crush or invert a triangle
+    // 4. move nodes, stopping those that would invert a triangle or pile its ice
+    //    up beyond maxPile
     ox.set(x); oy.set(y);
     for (let i = 0; i < nn; i++) { x[i] += u[i] * dt; y[i] += v[i] * dt; }
     for (let it = 0; it < 20; it++) {
@@ -85,7 +92,12 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
       for (let e = 0; e < ne; e++) {
         const a = tri[3 * e], b = tri[3 * e + 1], d = tri[3 * e + 2];
         const A = ((x[b] - x[a]) * (y[d] - y[a]) - (x[d] - x[a]) * (y[b] - y[a])) / 2;
-        if (A >= minAreaFrac * s.area0[e]) continue;
+        if (A > minArea) {
+          const r = g.area[e] / A;                    // > 1: compressed
+          if (r <= 1 || !(c[e] > 0)) continue;
+          const before = h[e] / c[e], after = h[e] * r / Math.min(1, c[e] * r);
+          if (after <= maxPile || after <= before) continue;
+        }
         for (let k = 0; k < 3; k++) {
           const i = tri[3 * e + k];
           if (x[i] !== ox[i] || y[i] !== oy[i]) { x[i] = ox[i]; y[i] = oy[i]; u[i] = 0; v[i] = 0; bad++; }
@@ -119,12 +131,37 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
       removeElements(keep);
     }
 
+    // 7. remeshing
+    if (remeshOn && --quietSteps < 0 && (quietSteps = remeshOpts.every - 1, true) && needsRemesh(s.x, s.y, s.tri, s.fixed, hRes, remeshOpts)) {
+      const r = remesh({ x: s.x, y: s.y, u: s.u, v: s.v, fixed: s.fixed, tri: s.tri,
+        fields: { c: s.c, h: s.h, ...s.rstate } }, hRes, remeshOpts);
+      const { collapses, splits, flips, trims } = r.stats;
+      s.remeshing.passes++;
+      s.remeshing.collapses += collapses; s.remeshing.splits += splits;
+      s.remeshing.flips += flips; s.remeshing.trims += trims;
+      if (collapses + splits + flips + trims === 0) quietSteps = 4 * remeshOpts.every; // nothing fixable now
+      else {
+        Object.assign(s, { x: r.x, y: r.y, u: r.u, v: r.v, fixed: r.fixed, tri: r.tri, c: r.fields.c, h: r.fields.h });
+        for (const k of Object.keys(s.rstate)) s.rstate[k] = r.fields[k];
+        s.g = alloc(r.tri.length / 3);
+        s.buf = buffers(r.x.length, r.tri.length / 3);
+        geometry(s.x, s.y, s.tri, s.g);
+      }
+    }
+
     s.time += dt;
+  }
+
+  // settings that can change while the model runs
+  function setOptions(o) {
+    if (o.maxPile !== undefined) maxPile = o.maxPile;
+    if (o.remeshOn !== undefined) remeshOn = o.remeshOn;
+    if (o.remesh) { remeshOpts = { ...REMESH_DEFAULTS, ...o.remesh }; quietSteps = 0; }
   }
 
   function removeElements(keep) {
     const pick = arr => Float64Array.from(keep, e => arr[e]);
-    s.c = pick(s.c); s.h = pick(s.h); s.area0 = pick(s.area0);
+    s.c = pick(s.c); s.h = pick(s.h);
     for (const [k, arr] of Object.entries(s.rstate))
       s.rstate[k] = arr.constructor.from(keep, e => arr[e]);
     const tri = new Uint32Array(3 * keep.length);
@@ -161,8 +198,11 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
     for (let i = 0; i < u.length; i++) {
       const sp = Math.hypot(u[i], v[i]); vmax = Math.max(vmax, sp); vsum += sp;
     }
-    return { time: s.time, area, volume, hmax, vmax, vmean: vsum / u.length, exported: s.exported };
+    return {
+      time: s.time, area, volume, hmax, vmax, vmean: vsum / u.length, exported: s.exported,
+      nodes: s.x.length, triangles: s.tri.length / 3, remeshing: { ...s.remeshing },
+    };
   }
 
-  return { state: s, step, stats, setRheology };
+  return { state: s, step, stats, setRheology, setOptions };
 }

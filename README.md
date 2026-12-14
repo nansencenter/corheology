@@ -41,9 +41,12 @@ code, try a new sea-ice rheology, and propose it through a pull request.
   pushed against land piles up: each triangle keeps its ice area and volume, so
   concentration rises to 1 and the ice then gets thicker. Triangles that drift
   out through an open boundary are removed with their ice.
-- **Remeshing.** Triangles with edges that are too short or shapes that are too
-  degenerate are removed or rebuilt, and ice volume is conserved when fields are
-  moved to the new mesh.
+- **Remeshing.** As the mesh moves with the ice, it is repaired locally:
+  edges shorter than half the resolution are collapsed, edges longer than 1.8 ×
+  the resolution are split, edges of thin triangles are flipped, and flat
+  slivers on the mesh outline are trimmed. Ice is moved to the new triangles by
+  exact polygon overlap, so ice area and volume are conserved to rounding error.
+  Land nodes never move.
 - **Not yet included.** Thermodynamics, ocean currents and realistic atmospheric
   forcing will come later.
 
@@ -58,7 +61,7 @@ src/
   app/        user interface (main.js); the model runs in a Web Worker (worker.js)
   model/      initial ice on the mesh; one time step of the Lagrangian model
   geo/        projection, coastline, land mask
-  mesh/       points, triangulation, mesh quality, remeshing
+  mesh/       initial mesh (generate.js), local remeshing (remesh.js)
   numerics/   discretisation on triangles, time stepping
   physics/    momentum equation, wind, water drag, Coriolis
   rheology/   one file per rheology, plus a registry (index.js)
@@ -89,8 +92,9 @@ Done:
 - Stage 2: triangular mesh of the domain (about 6,200 nodes at 50 km).
 - Stage 3: momentum equation, free drift, closed and open boundaries,
   initial ice from satellite data, live drawing while the model runs.
+- Stage 4: local remeshing with conservative transfer of ice.
 
-Next: remeshing, then BBM and contributor tools.
+Next: BBM, then contributor tools.
 
 Open the page with `#run` at the end of the address to start the model
 straight away.

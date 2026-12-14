@@ -116,7 +116,6 @@ function restart() {
   worker.postMessage({
     type: 'init', mesh: { x, y, bnd, tri, rings, h }, ice,
     rheologyId: rheology.id, params: paramValues(rheology, rheologyValues),
-    minAreaFrac: num('min-area') / 100,
   });
   sendSettings();
 }
@@ -127,7 +126,10 @@ function sendSettings() {
     type: 'settings',
     forcing: { windSpeed: num('wind-speed'), windDir: num('wind-dir'), Ca: num('ca'), Cw: num('cw') },
     params: paramValues(rheology, rheologyValues),
-    dt: num('dt'), stepsPerFrame: num('steps-per-frame'),
+    dt: num('dt'), stepsPerFrame: num('steps-per-frame'), maxPile: num('max-pile'),
+    remeshOn: $('remesh-on').checked,
+    remesh: { minEdge: num('remesh-min') / 100, maxEdge: num('remesh-max') / 100,
+      minAngle: num('remesh-angle'), every: num('remesh-every') },
   });
 }
 
@@ -153,6 +155,9 @@ function show(state, s) {
     ['Left through open boundary', fmt(s.exported.volume / 1e9, 'km³')],
     ['Thickest ice', fmt(s.hmax, 'm', 1)],
     ['Drift speed mean / max', `${fmt(s.vmean, '', 2)} / ${fmt(s.vmax, 'm/s', 2)}`],
+    ['Nodes / triangles', `${fmt(s.nodes)} / ${fmt(s.triangles)}`],
+    ['Remeshing: collapses', fmt(s.remeshing.collapses)],
+    ['splits / flips / trims', `${fmt(s.remeshing.splits)} / ${fmt(s.remeshing.flips)} / ${fmt(s.remeshing.trims)}`],
   ]);
 }
 
@@ -162,8 +167,9 @@ $('restart').addEventListener('click', restart);
 
 for (const id of ['min-sic', 'margin', 'min-lat']) $(id).addEventListener('change', rebuildDomain);
 for (const id of ['resolution', 'seed']) $(id).addEventListener('change', rebuildMesh);
-for (const id of ['h-min', 'min-area']) $(id).addEventListener('change', restart);
-for (const id of ['wind-speed', 'wind-dir', 'ca', 'cw', 'dt', 'steps-per-frame'])
+$('h-min').addEventListener('change', restart);
+for (const id of ['wind-speed', 'wind-dir', 'ca', 'cw', 'dt', 'steps-per-frame', 'max-pile',
+  'remesh-on', 'remesh-min', 'remesh-max', 'remesh-angle', 'remesh-every'])
   $(id).addEventListener('change', sendSettings);
 
 $('field').addEventListener('change', e => { map.layers.field = e.target.value; map.draw(); });

@@ -7,9 +7,12 @@
 // physics modules do that.
 //
 // All per-element arrays are typed arrays of length ne (number of triangles).
-// Elements can be removed during a run (ice leaving through an open boundary);
-// the model then compacts every array in the object returned by createState,
-// so keep all per-element memory there, one value per element per array.
+// Elements are removed during a run (ice leaving through an open boundary) and
+// replaced by remeshing; the model compacts and remaps every array in the
+// object returned by createState, so keep all per-element memory there, one
+// value per element per array. Remeshing gives new triangles the area-weighted
+// average of the old ones they overlap, so store intensive quantities (damage,
+// stress), not amounts.
 
 export default {
   id: 'template',                      // unique, used in code and URLs

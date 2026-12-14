@@ -2,8 +2,9 @@
 // page stays responsive at any mesh size.
 //
 // Messages in (from main.js):
-//   { type: 'init', mesh, ice, rheologyId, params, minAreaFrac }  build a new model
-//   { type: 'settings', forcing, params, dt, stepsPerFrame }       update while running
+//   { type: 'init', mesh, ice, rheologyId, params }   build a new model
+//   { type: 'settings', forcing, params, dt, stepsPerFrame, maxPile, remeshOn, remesh }
+//                                                      update, also while running
 //   { type: 'run' } / { type: 'stop' }
 //   { type: 'drawn' }   main has drawn the last snapshot; send the next when ready
 // Messages out:
@@ -50,12 +51,13 @@ onmessage = ({ data: m }) => {
   if (m.type === 'init') {
     running = false;
     const mesh = { ...m.mesh, inside: makeInsideTest(m.mesh.rings, m.mesh.h / 4) };
-    model = createModel(mesh, m.ice, mesh.inside, byId(m.rheologyId),
-      { params: m.params, minAreaFrac: m.minAreaFrac });
+    model = createModel(mesh, m.ice, mesh.inside, byId(m.rheologyId), { params: m.params, h: mesh.h });
+    if (settings) model.setOptions(settings);
     waitingForDraw = false;
     snapshot();
   } else if (m.type === 'settings') {
     settings = m;
+    model?.setOptions(m);
   } else if (m.type === 'run') {
     if (running || !model) return;
     running = true;

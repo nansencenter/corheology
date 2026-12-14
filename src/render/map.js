@@ -136,9 +136,9 @@ export function createMap(canvas) {
   // semi-transparent path (≈150 ms for 11k triangles), Safari much less so.
   let edgeCache = { key: '', list: null };
   function uniqueEdges(tri) {
-    let sum = 0;
-    for (let k = 0; k < tri.length; k += 97) sum += tri[k];
-    const key = `${tri.length}:${sum}`;
+    let hash = 0;                                  // changes whenever the triangles do
+    for (let k = 0; k < tri.length; k++) hash = (Math.imul(hash, 31) + tri[k]) | 0;
+    const key = `${tri.length}:${hash}`;
     if (edgeCache.key === key) return edgeCache.list;
     const seen = new Set(), list = [];
     for (let k = 0; k < tri.length; k += 3)

@@ -45,6 +45,28 @@ body {
   border: 0; background: none; padding: 10px; cursor: pointer;
   font: inherit; color: #4a5c68; border-bottom: 2px solid transparent;
 }
+#wind {
+  display: flex; align-items: center; gap: 12px; padding: 8px 16px;
+  border-bottom: 1px solid #c9d5dd;
+}
+#wind svg { flex: none; cursor: pointer; touch-action: none; user-select: none; }
+#wind svg:focus { outline: none; }
+#wind svg:focus-visible .outer { stroke: #1677b5; stroke-width: 2; }
+#wind .ring { fill: none; stroke: #c9d5dd; }
+#wind .outer { fill: #fff; stroke: #9fb3c0; }
+#wind .tick { stroke: #9fb3c0; }
+#wind .compass { font: 9px system-ui, sans-serif; fill: #6b7e8a; text-anchor: middle; }
+#wind .compass:nth-of-type(3) { text-anchor: end; }
+#wind .compass:nth-of-type(4) { text-anchor: start; }
+#wind .shaft { stroke: #1677b5; stroke-width: 3; stroke-linecap: round; }
+#wind .head { fill: #1677b5; }
+#wind .nose { fill: rgba(22, 119, 181, 0.15); stroke: #1677b5; stroke-width: 1.5; cursor: grab; }
+#wind svg.dragging .nose { cursor: grabbing; fill: rgba(22, 119, 181, 0.35); }
+#wind .hub { fill: #14222c; }
+.wind-readout { display: grid; gap: 2px; font-size: 13px; color: #4a5c68; }
+.wind-readout b { font-size: 15px; color: #14222c; font-variant-numeric: tabular-nums; }
+.wind-readout .hint { font-size: 12px; }
+
 #tabs button[aria-selected="true"] { color: #0b2233; border-bottom-color: #1677b5; font-weight: 600; }
 
 .tab[hidden] { display: none; }

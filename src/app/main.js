@@ -9,6 +9,7 @@ import { generateMesh } from '../mesh/generate.js';
 import { initialIce } from '../model/init.js';
 import { RHEOLOGIES, byId, paramValues } from '../rheology/index.js';
 import { createMap } from '../render/map.js';
+import { createWindControl } from './wind.js';
 
 const FILES = {
   domainSIC: 'data/sic_19980315.json',   // defines the domain and its boundaries
@@ -174,6 +175,15 @@ for (const id of ['wind-speed', 'wind-dir', 'ca', 'cw', 'dt', 'steps-per-frame',
   $(id).addEventListener('change', sendSettings);
 
 $('field').addEventListener('change', e => { map.layers.field = e.target.value; map.draw(); });
+
+// wind arrow below the tabs, kept in step with the Forcing tab inputs
+const wind = createWindControl($('wind'), {
+  max: 30,
+  onChange(speed, dir) { $('wind-speed').value = speed; $('wind-dir').value = dir; sendSettings(); },
+});
+const syncWind = () => wind.set(num('wind-speed'), num('wind-dir'));
+for (const id of ['wind-speed', 'wind-dir']) $(id).addEventListener('input', syncWind);
+syncWind();
 $('reset-view').addEventListener('click', () => map.reset());
 for (const [id, layer] of [['show-sic', 'sic'], ['show-domain', 'domain'], ['show-arrows', 'arrows'],
   ['show-mesh', 'mesh'], ['show-boundary', 'boundary'], ['show-graticule', 'graticule']]) {

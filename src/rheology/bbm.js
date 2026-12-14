@@ -16,7 +16,9 @@
 //   dσ/dt = E K:ε̇ − σ/λ (1 + P)
 //   E  = Y (1 − d) e^(−C(1−A))       elasticity; Eq. (35) times the
 //                                    concentration factor of Ólason et al. (2022)
-//   λ  = λ0 (1 − d)^(α−1)            viscous relaxation time
+//   λ  = η / E = λ0 (1 − d)^(α−1) e^(−(α−1)C(1−A))   viscous relaxation time,
+//        from η = η0 (1 − d)^α e^(−αC(1−A)) and E (Ólason et al., 2022,
+//        Eqs. 9, 10; the text after their Eq. 20 omits the concentration factor)
 //   K:ε̇ = 1/(1−ν²) [ε̇11 + ν ε̇22,  ν ε̇11 + ε̇22,  (1−ν) ε̇12]     plane stress (38)
 //   P  = Pmax/σN   if σN < −Pmax     ridging: visco-elastic, stress relaxes
 //                                    towards Pmax                         (39)
@@ -91,7 +93,7 @@ export default {
       }
       const conc = Math.exp(-p.C * (1 - A));
       const E = p.Y * (1 - d[e]) * conc;
-      const lambda = p.lambda0 * Math.pow(1 - d[e], p.alpha - 1);
+      const lambda = p.lambda0 * Math.pow((1 - d[e]) * conc, p.alpha - 1);
       const Pmax = p.Pstar * Math.pow(h[e] / A, p.n) * conc;   // h / A = slab thickness, h0 = 1 m
       const sN = 0.5 * (sxx[e] + syy[e]);
       const P = sN < -Pmax ? Pmax / sN : (sN < 0 ? -1 : 0);

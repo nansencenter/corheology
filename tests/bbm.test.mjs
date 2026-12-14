@@ -50,10 +50,19 @@ test('BBM: tension relaxes with time λ0; compression beyond Pmax relaxes toward
   assert.ok(r > s0 && r < s0 * p.lambda0 / (p.lambda0 + dt));
 });
 
+test('BBM: relaxation time falls with concentration as λ0 e^(−(α−1)C(1−A))', () => {
+  const dt = 1e4, A = 0.95, s0 = 2e4;                // tension: P = 0, σ' = λ σ / (λ + Δt)
+  const [r] = one({ s: [s0, s0, 0], c: A, h: A, dt });
+  const lambda = p.lambda0 * Math.exp(-(p.alpha - 1) * p.C * (1 - A));
+  close(r, s0 * lambda / (lambda + dt));
+});
+
 test('BBM: no stress in open water; stiffness falls with concentration as e^(−C(1−A))', () => {
   assert.deepEqual(one({ exx: -1e-7, c: 0, h: 0 }), [0, 0, 0]);
-  const full = one({ exx: -1e-7 })[0], half = one({ exx: -1e-7, c: 0.9, h: 0.9 })[0];
-  close(half / full, Math.exp(-p.C * 0.1));
+  // start slightly compressed (elastic regime, no relaxation) and compare stress increments
+  const s = [-1, -1, 0];
+  const full = one({ exx: -1e-7, s })[0] - s[0], part = one({ exx: -1e-7, c: 0.9, h: 0.9, s })[0] - s[0];
+  close(part / full, Math.exp(-p.C * 0.1), 1e-9);
 });
 
 test('BBM: sub-steps resolve elastic waves in the smallest stiff element', () => {

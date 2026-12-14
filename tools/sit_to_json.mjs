@@ -1,5 +1,7 @@
 // Convert a CS2SMOS sea-ice thickness NetCDF file (AWI, EASE2 12.5 km, LAEA north)
-// into compact JSON on the same 25 km grid as the SIC files (2 x 2 block mean).
+// into compact JSON on the same 25 km grid as the SIC files. The product gives
+// slab thickness (thickness of the ice itself), so each 25 km cell is the mean
+// of its 2 x 2 sub-cells that have ice, not counting open water as 0 m.
 //
 //   node tools/sit_to_json.mjs input.nc data/sit.json [halfWidthKm=3000]
 //
@@ -93,13 +95,16 @@ const out = new Uint16Array(nOut * nOut);
 for (let j = 0; j < nOut; j++)
   for (let i = 0; i < nOut; i++) {
     const X = x0 + i * dx, Y = y0 - j * dx;
-    let sum = 0, n = 0;
+    // slab thickness: average over the sub-cells that have ice; 0 if there is
+    // only open water; no data if all four are land
+    let sum = 0, nIce = 0, nWater = 0;
     for (const ox of [-6250, 6250]) for (const oy of [-6250, 6250]) {
       const k = row(Y + oy) * nx + col(X + ox);
       if (flag[k] === 2 || flag[k] === 3 || Number.isNaN(sit[k])) continue;
-      sum += flag[k] === 1 ? 0 : sit[k]; n++;
+      nWater++;
+      if (flag[k] === 0 && sit[k] > 0) { sum += sit[k]; nIce++; }
     }
-    out[j * nOut + i] = n ? Math.min(65534, Math.round(1000 * sum / n)) : 65535;
+    out[j * nOut + i] = !nWater ? 65535 : nIce ? Math.min(65534, Math.round(1000 * sum / nIce)) : 0;
   }
 
 const header = execFileSync('ncdump', ['-h', input]).toString();

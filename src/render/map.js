@@ -1,4 +1,5 @@
-// Draws the Arctic map: SIC field, land, model domain, boundaries, graticule.
+// Draws the Arctic map: SIC background, land, model domain, boundaries,
+// graticule, and the running model (ice fields on the moving mesh, drift arrows).
 // Everything is drawn in model coordinates (LAEA x, y in metres) through one
 // view transform, so later layers (mesh, ice fields) can reuse `view`.
 
@@ -7,13 +8,16 @@ import { CLOSED } from '../mesh/generate.js';
 
 const C = {
   ocean: [11, 42, 63], land: [62, 60, 52],
-  closed: '#f08a4b', open: '#4fd2ff', mesh: 'rgba(30, 70, 110, 0.55)', grat: 'rgba(255,255,255,0.22)', coast: '#c9d1c4',
+  closed: '#f08a4b', open: '#4fd2ff', mesh: 'rgba(20, 40, 60, 0.35)', grat: 'rgba(255,255,255,0.22)', coast: '#c9d1c4',
 };
 
 export function createMap(canvas) {
   const ctx = canvas.getContext('2d');
-  let grid, domain, coast, mesh, sicImage, maskImage;
-  const layers = { sic: true, domain: true, mesh: true, boundary: true, graticule: true };
+  let grid, domain, coast, mesh, model, sicImage, maskImage;
+  const layers = {
+    sic: false, domain: true, field: 'thickness', mesh: true, arrows: true,
+    boundary: true, graticule: true,
+  };
   const view = { cx: 0, cy: 0, scale: 1 }; // metres -> CSS px
 
   function setData(g, d, coastRings, m) {
@@ -22,6 +26,9 @@ export function createMap(canvas) {
     maskImage = makeMaskImage(g, d.mask);
     draw();
   }
+
+  // live model state: { x, y, u, v, tri, c, h }
+  function setModel(state) { model = state; draw(); }
 
   function fit() {
     const { width, height } = canvas.getBoundingClientRect();
@@ -53,12 +60,80 @@ export function createMap(canvas) {
 
     if (layers.graticule) drawGraticule();
     path(coast, C.coast, 1);
-    if (mesh && layers.mesh) drawMesh();
+    if (model && FIELDS[layers.field]) drawField(FIELDS[layers.field]);
+    if (mesh && layers.mesh) drawMesh(model ?? mesh);
     if (layers.boundary) (mesh ? drawMeshBoundary() : drawBoundary());
+    if (model && layers.arrows) drawArrows();
+    if (model && FIELDS[layers.field]) drawColorbar(FIELDS[layers.field], width, height);
   }
 
-  function drawMesh() {
-    const { x, y, tri } = mesh;
+  // fill triangles by value; triangles are grouped into colour bins (fast)
+  function drawField(F) {
+    const { x, y, tri } = model;
+    const ne = tri.length / 3, NB = 48;
+    const bins = Array.from({ length: NB }, () => []);
+    for (let e = 0; e < ne; e++) {
+      if (!(model.c[e] > 0)) continue;           // open water: show the ocean
+      const t = (F.value(model, e) - F.min) / (F.max - F.min);
+      bins[Math.max(0, Math.min(NB - 1, Math.floor(t * NB)))].push(e);
+    }
+    bins.forEach((list, b) => {
+      if (!list.length) return;
+      ctx.fillStyle = ctx.strokeStyle = rgb(F.cmap((b + 0.5) / NB));
+      ctx.lineWidth = 0.5;
+      ctx.beginPath();
+      for (const e of list) {
+        const a = tri[3 * e], b2 = tri[3 * e + 1], c = tri[3 * e + 2];
+        ctx.moveTo(sx(x[a]), sy(y[a])); ctx.lineTo(sx(x[b2]), sy(y[b2]));
+        ctx.lineTo(sx(x[c]), sy(y[c])); ctx.closePath();
+      }
+      ctx.fill(); ctx.stroke();                  // stroke hides hairline seams
+    });
+  }
+
+  function drawColorbar(F, width, height) {
+    const w = Math.min(220, width * 0.35), h = 12, x0 = width - w - 24, y0 = height - 44;
+    ctx.fillStyle = 'rgba(4, 16, 26, 0.7)';
+    ctx.fillRect(x0 - 12, y0 - 26, w + 24, h + 46);
+    for (let i = 0; i < w; i++) {
+      ctx.fillStyle = rgb(F.cmap(i / (w - 1)));
+      ctx.fillRect(x0 + i, y0, 1.5, h);
+    }
+    ctx.fillStyle = '#e8f0f5'; ctx.font = '13px system-ui, sans-serif';
+    ctx.fillText(F.label, x0, y0 - 8);
+    ctx.textAlign = 'center';
+    for (const t of F.ticks) ctx.fillText(String(t), x0 + w * (t - F.min) / (F.max - F.min), y0 + h + 15);
+    ctx.textAlign = 'start';
+  }
+
+  // drift arrows on a ~44 px screen lattice
+  function drawArrows() {
+    const { x, y, u, v, tri, c } = model;
+    const hasIce = new Uint8Array(x.length);   // only nodes touching ice get arrows
+    for (let e = 0; e < c.length; e++)
+      if (c[e] > 0) hasIce[tri[3 * e]] = hasIce[tri[3 * e + 1]] = hasIce[tri[3 * e + 2]] = 1;
+    const cell = 44, seen = new Set(), scale = 30 / 0.3; // 0.3 m/s -> 30 px
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)'; ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    for (let i = 0; i < x.length; i++) {
+      if (!hasIce[i]) continue;
+      const px = sx(x[i]), py = sy(y[i]);
+      const key = `${Math.floor(px / cell)},${Math.floor(py / cell)}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const sp = Math.hypot(u[i], v[i]);
+      if (sp < 1e-3) continue;
+      const L = Math.min(40, sp * scale), dxs = u[i] / sp, dys = -v[i] / sp;
+      const ex = px + L * dxs, ey = py + L * dys;
+      ctx.moveTo(px, py); ctx.lineTo(ex, ey);
+      ctx.moveTo(ex - 5 * dxs + 3 * dys, ey - 5 * dys - 3 * dxs); ctx.lineTo(ex, ey);
+      ctx.lineTo(ex - 5 * dxs - 3 * dys, ey - 5 * dys + 3 * dxs);
+    }
+    ctx.stroke();
+  }
+
+  function drawMesh(m) {
+    const { x, y, tri } = m;
     ctx.strokeStyle = C.mesh; ctx.lineWidth = 0.6;
     ctx.beginPath();
     for (let k = 0; k < tri.length; k += 3) {
@@ -163,8 +238,36 @@ export function createMap(canvas) {
   const ro = new ResizeObserver(() => draw());
   ro.observe(canvas);
 
-  return { setData, draw, layers, view, toModel };
+  return { setData, setModel, draw, layers, view, toModel };
 }
+
+const rgb = c => `rgb(${c[0]},${c[1]},${c[2]})`;
+const ramp = stops => t => {
+  t = Math.max(0, Math.min(1, t));
+  for (let k = 1; k < stops.length; k++) {
+    const [t1, c1] = stops[k];
+    if (t <= t1) {
+      const [t0, c0] = stops[k - 1], f = (t - t0) / (t1 - t0);
+      return c0.map((v, i) => Math.round(v + f * (c1[i] - v)));
+    }
+  }
+  return stops[stops.length - 1][1];
+};
+const ICE = ramp([[0, [32, 70, 120]], [0.3, [70, 130, 180]], [0.65, [160, 205, 232]], [1, [250, 252, 255]]]);
+const HOT = ramp([[0, [60, 40, 110]], [0.45, [200, 70, 100]], [0.75, [245, 150, 80]], [1, [255, 235, 150]]]);
+
+const nodeMean = (m, e, f) => {
+  const t = m.tri;
+  return (f(t[3 * e]) + f(t[3 * e + 1]) + f(t[3 * e + 2])) / 3;
+};
+export const FIELDS = {
+  thickness: { label: 'Ice thickness, m', min: 0, max: 5, ticks: [0, 1, 2, 3, 4, 5], cmap: ICE,
+    value: (m, e) => m.h[e] / m.c[e] },
+  concentration: { label: 'Concentration', min: 0, max: 1, ticks: [0, 0.5, 1], cmap: ICE,
+    value: (m, e) => m.c[e] },
+  speed: { label: 'Drift speed, m/s', min: 0, max: 0.3, ticks: [0, 0.1, 0.2, 0.3], cmap: HOT,
+    value: (m, e) => nodeMean(m, e, i => Math.hypot(m.u[i], m.v[i])) },
+};
 
 function makeImage(grid, color) {
   const c = document.createElement('canvas');

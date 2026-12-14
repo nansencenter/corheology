@@ -15,6 +15,7 @@
 //   tri        Uint32Array   3 node indices per triangle, counter-clockwise
 //   edges      Uint32Array   boundary edges as node pairs [a0, b0, a1, b1, ...]
 //   edgeType   Uint8Array    1 closed, 2 open, per boundary edge
+//   rings      resampled domain outline; inside(x, y) point-in-domain test
 
 import Delaunator from '../vendor/delaunator.js';
 
@@ -79,6 +80,8 @@ export function generateMesh(domain, { h = 50e3, seed = 1, smoothing = 3 } = {})
   }
   Object.assign(mesh, boundaryEdges(mesh));
   mesh.stats = meshStats(mesh, rings, domain.rings.length);
+  mesh.rings = rings;     // resampled outline the mesh was built from
+  mesh.inside = inside;   // (x, y) -> is the point inside the domain?
   return mesh;
 }
 

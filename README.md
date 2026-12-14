@@ -32,8 +32,15 @@ code, try a new sea-ice rheology, and propose it through a pull request.
   default), the interior is filled with randomly placed (Poisson-disk) nodes so
   the mesh has no preferred directions, and the nodes are joined by Delaunay
   triangulation. Each boundary edge is closed (land) or open (water).
+- **Initial ice.** Concentration from OSI SAF (AMSR, 1 November 2026) and
+  thickness from AWI CS2SMOS (1–7 November 2026), averaged onto each triangle.
+  The domain itself still comes from the 15 March 1998 SIC map.
 - **Forcing.** A spatially uniform, constant wind. You set its speed and direction
   in the control panel.
+- **Boundaries in motion.** Nodes on closed (land) boundaries stay fixed, so ice
+  pushed against land piles up: each triangle keeps its ice area and volume, so
+  concentration rises to 1 and the ice then gets thicker. Triangles that drift
+  out through an open boundary are removed with their ice.
 - **Remeshing.** Triangles with edges that are too short or shapes that are too
   degenerate are removed or rebuilt, and ice volume is conserved when fields are
   moved to the new mesh.
@@ -48,12 +55,14 @@ The code is split into blocks that can be changed independently:
 index.html      page: Arctic map on the left, control panel on the right
 style.css
 src/
-  app/        user interface: tabs, Run / Stop / Restart buttons
+  app/        user interface: tabs, Run / Stop / Restart, run loop
+  model/      initial ice on the mesh; one time step of the Lagrangian model
   geo/        projection, coastline, land mask
   mesh/       points, triangulation, mesh quality, remeshing
   numerics/   discretisation on triangles, time stepping
   physics/    momentum equation, wind, water drag, Coriolis
-  rheology/   one file per rheology, plus a registry
+  rheology/   one file per rheology, plus a registry (index.js)
+              and a commented template (_template.js)
   render/     drawing on the map
   vendor/     third-party code: Delaunator (ISC), robust-predicates (Unlicense)
 data/         sea-ice concentration grid (JSON, converted from NetCDF)
@@ -78,29 +87,47 @@ Done:
 - Stage 1: Arctic map from the SIC grid, coastline, model domain with closed
   (land) and open (water) boundaries.
 - Stage 2: triangular mesh of the domain (about 6,200 nodes at 50 km).
+- Stage 3: momentum equation, free drift, closed and open boundaries,
+  initial ice from satellite data, live drawing while the model runs.
 
-Next: the momentum equation with free drift, then remeshing, BBM and
-contributor tools.
+Next: remeshing, then BBM and contributor tools.
+
+Open the page with `#run` at the end of the address to start the model
+straight away.
 
 ## Data
 
-Sea-ice concentration for 15 March 1998 from the EUMETSAT OSI SAF climate data
-record v3 (OSI-450-a, doi:10.15770/EUM_SAF_OSI_0013), 25 km EASE2 grid.
-Copyright EUMETSAT.
+All grids are 25 km EASE2 north (Lambert azimuthal equal-area), cropped to
+6000 × 6000 km around the pole.
+
+- `data/sic_19980315.json`: sea-ice concentration, 15 March 1998, EUMETSAT
+  OSI SAF climate data record v3 (OSI-450-a, doi:10.15770/EUM_SAF_OSI_0013).
+  Defines the model domain. Copyright EUMETSAT.
+- `data/sic_20261101.json`: sea-ice concentration, 1 November 2026, EUMETSAT
+  OSI SAF interim climate data record v3, AMSR series (OSI-438-a). Initial
+  concentration. Copyright EUMETSAT.
+- `data/sit_20261101.json`: sea-ice thickness, 1–7 November 2026, AWI CS2SMOS
+  v3.00 (CryoSat-2, Sentinel-3A/B and SMOS), averaged from 12.5 km. Initial
+  thickness. Ricker et al. (2017), The Cryosphere, 11, 1607–1623,
+  doi:10.5194/tc-11-1607-2017.
 
 To use another date, download the file from https://osi-saf.eumetsat.int/products/osi-450-a
 and convert it (needs `ncdump` from the NetCDF tools):
 
 ```sh
 node tools/sic_to_json.mjs ice_conc_nh_ease2-250_cdr-v3p0_YYYYMMDD1200.nc data/sic_YYYYMMDD.json
+node tools/sit_to_json.mjs W_XX-ESA,SMOS_CS2_..._l4sit.nc data/sit_YYYYMMDD.json
 ```
 
-Then set `SIC_FILE` in `src/app/main.js`.
+Then set the file names in `FILES` at the top of `src/app/main.js`.
 
 ## Contributing
 
-Add a new rheology as one file in `src/rheology/` and open a pull request.
-The rheology interface and a template file will be added in a later stage.
+Add a new rheology as one file in `src/rheology/`, starting from
+`src/rheology/_template.js`, add one line to `src/rheology/index.js`, and open
+a pull request. A rheology turns strain rate (and its own memory, such as
+damage) into stress; it does not need to know about the mesh, the boundaries or
+the time stepping. Run `node --test tests/` before submitting.
 
 ## License
 

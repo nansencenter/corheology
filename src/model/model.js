@@ -1,0 +1,150 @@
+// Lagrangian sea-ice model: the mesh nodes move with the ice.
+//
+// One time step:
+//   1. geometry of the current mesh (areas, shape-function gradients)
+//   2. strain rate -> rheology -> stress -> nodal internal force   (numerics + rheology)
+//   3. node velocities from the momentum equation                  (physics)
+//   4. nodes move; closed-boundary (land) nodes stay fixed
+//   5. ice area and volume are conserved per element: c, h scale with 1/area,
+//      c is capped at 1 (extra volume piles up as thicker ice)
+//   6. triangles whose centre has left the domain through an open boundary are
+//      removed, with their ice ("exported")
+//
+// Free drift has no stress to stop ice pushing into the coast, so step 4 also
+// stops nodes that would squeeze a triangle below `minAreaFrac` of its initial
+// area or turn it inside out. A real rheology (BBM) provides this resistance.
+
+import { geometry, strainRate, internalForce, lump } from '../numerics/fem.js';
+import { solveVelocity, PHYSICS } from '../physics/momentum.js';
+import { CLOSED } from '../mesh/generate.js';
+
+const H_FLOOR = 0.01;   // m: open-water triangles still carry a little mass so they move along
+const C_FLOOR = 0.01;   // and feel some drag; their ice stays zero
+
+export function createModel(mesh, ice, inside, rheology, opts = {}) {
+  const N = mesh.x.length, ne = mesh.tri.length / 3;
+  const s = {
+    x: Float64Array.from(mesh.x), y: Float64Array.from(mesh.y),
+    u: new Float64Array(N), v: new Float64Array(N),
+    fixed: Uint8Array.from(mesh.bnd, b => (b === CLOSED ? 1 : 0)),
+    tri: Uint32Array.from(mesh.tri),
+    c: Float64Array.from(ice.c), h: Float64Array.from(ice.h),
+    area0: new Float64Array(ne),
+    time: 0,
+    exported: { area: 0, volume: 0 },
+  };
+  s.g = alloc(ne);
+  geometry(s.x, s.y, s.tri, s.g);
+  s.area0.set(s.g.area);
+  s.rheology = rheology;
+  s.rstate = rheology.createState(ne, opts.params ?? {});
+  const minAreaFrac = opts.minAreaFrac ?? 0.1;
+
+  function alloc(n) {
+    return { area: new Float64Array(n), nx: new Float64Array(3 * n), ny: new Float64Array(3 * n) };
+  }
+
+  function step(dt, forcing, params) {
+    const { x, y, u, v, tri, g, c, h } = s;
+    const nn = x.length, ne = tri.length / 3;
+
+    // 1-2. stress and internal force
+    geometry(x, y, tri, g);
+    const ctx = {
+      ne, dt, p: params, state: s.rstate, h, c, area: g.area,
+      exx: new Float64Array(ne), eyy: new Float64Array(ne), exy: new Float64Array(ne),
+      sxx: new Float64Array(ne), syy: new Float64Array(ne), sxy: new Float64Array(ne),
+    };
+    strainRate(u, v, tri, g, ctx.exx, ctx.eyy, ctx.exy);
+    s.rheology.stress(ctx);
+    s.stress = ctx;
+    const fx = new Float64Array(nn), fy = new Float64Array(nn);
+    internalForce(tri, g, h, ctx.sxx, ctx.syy, ctx.sxy, fx, fy);
+
+    // 3. velocities
+    const mass = new Float64Array(nn), iceArea = new Float64Array(nn);
+    lump(tri, g.area, h, mass, H_FLOOR);
+    for (let i = 0; i < nn; i++) mass[i] *= PHYSICS.rhoIce;
+    lump(tri, g.area, c, iceArea, C_FLOOR);
+    solveVelocity({ x, y, u, v, mass, iceArea, fx, fy, fixed: s.fixed }, forcing, dt);
+
+    // 4. move nodes, stopping those that would crush or invert a triangle
+    const ox = Float64Array.from(x), oy = Float64Array.from(y);
+    for (let i = 0; i < nn; i++) { x[i] += u[i] * dt; y[i] += v[i] * dt; }
+    for (let it = 0; it < 20; it++) {
+      let bad = 0;
+      for (let e = 0; e < ne; e++) {
+        const a = tri[3 * e], b = tri[3 * e + 1], d = tri[3 * e + 2];
+        const A = ((x[b] - x[a]) * (y[d] - y[a]) - (x[d] - x[a]) * (y[b] - y[a])) / 2;
+        if (A >= minAreaFrac * s.area0[e]) continue;
+        for (const i of [a, b, d]) {
+          if (x[i] !== ox[i] || y[i] !== oy[i]) { x[i] = ox[i]; y[i] = oy[i]; u[i] = 0; v[i] = 0; bad++; }
+        }
+      }
+      if (!bad) break;
+    }
+
+    // 5. conserve ice area and volume per element
+    const oldArea = Float64Array.from(g.area);
+    geometry(x, y, tri, g);
+    for (let e = 0; e < ne; e++) {
+      const r = oldArea[e] / g.area[e];
+      c[e] = Math.min(1, c[e] * r);
+      h[e] *= r;
+    }
+
+    // 6. open boundary: drop triangles whose centre left the domain
+    const keep = [];
+    for (let e = 0; e < ne; e++) {
+      const a = tri[3 * e], b = tri[3 * e + 1], d = tri[3 * e + 2];
+      if (inside((x[a] + x[b] + x[d]) / 3, (y[a] + y[b] + y[d]) / 3)) keep.push(e);
+      else { s.exported.area += c[e] * g.area[e]; s.exported.volume += h[e] * g.area[e]; }
+    }
+    if (keep.length < ne) removeElements(keep);
+
+    s.time += dt;
+  }
+
+  function removeElements(keep) {
+    const pick = arr => Float64Array.from(keep, e => arr[e]);
+    s.c = pick(s.c); s.h = pick(s.h); s.area0 = pick(s.area0);
+    for (const [k, arr] of Object.entries(s.rstate))
+      s.rstate[k] = arr.constructor.from(keep, e => arr[e]);
+    const tri = new Uint32Array(3 * keep.length);
+    keep.forEach((e, k) => tri.set(s.tri.subarray(3 * e, 3 * e + 3), 3 * k));
+    // drop nodes no longer used
+    const used = new Int32Array(s.x.length).fill(-1);
+    let n = 0;
+    for (const i of tri) if (used[i] < 0) used[i] = 0;
+    for (let i = 0; i < used.length; i++) if (used[i] === 0) used[i] = n++;
+    for (let k = 0; k < tri.length; k++) tri[k] = used[tri[k]];
+    for (const key of ['x', 'y', 'u', 'v', 'fixed']) {
+      const arr = s[key], out = new arr.constructor(n);
+      for (let i = 0; i < used.length; i++) if (used[i] >= 0) out[used[i]] = arr[i];
+      s[key] = out;
+    }
+    s.tri = tri;
+    s.g = alloc(keep.length);
+    geometry(s.x, s.y, s.tri, s.g);
+  }
+
+  function setRheology(r, params) {
+    s.rheology = r;
+    s.rstate = r.createState(s.tri.length / 3, params);
+  }
+
+  function stats() {
+    const { g, c, h, u, v } = s;
+    let area = 0, volume = 0, hmax = 0, vmax = 0, vsum = 0;
+    for (let e = 0; e < c.length; e++) {
+      area += c[e] * g.area[e]; volume += h[e] * g.area[e];
+      if (c[e] > 0) hmax = Math.max(hmax, h[e] / c[e]);
+    }
+    for (let i = 0; i < u.length; i++) {
+      const sp = Math.hypot(u[i], v[i]); vmax = Math.max(vmax, sp); vsum += sp;
+    }
+    return { time: s.time, area, volume, hmax, vmax, vmean: vsum / u.length, exported: s.exported };
+  }
+
+  return { state: s, step, stats, setRheology };
+}

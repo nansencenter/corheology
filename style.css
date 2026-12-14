@@ -13,7 +13,7 @@ body {
 #map { position: absolute; inset: 0; width: 100%; height: 100%; }
 #map-note { opacity: .6; z-index: 1; }
 #map-note:empty { display: none; }
-#key, #probe, #credit {
+#key, #probe, #credit, #run-stats {
   position: absolute; z-index: 1; margin: 0; font-size: 13px;
   background: rgba(4, 16, 26, .7); padding: 6px 10px; border-radius: 4px;
 }
@@ -23,7 +23,13 @@ body {
 #key .open { border-color: #4fd2ff; border-top-style: dashed; }
 #probe { top: 12px; right: 12px; font-variant-numeric: tabular-nums; }
 #probe:empty { display: none; }
-#credit { bottom: 12px; left: 12px; }
+#credit { bottom: 12px; left: 12px; max-width: calc(100% - 300px); }
+#run-stats {
+  top: 76px; left: 12px; display: grid; grid-template-columns: auto auto; gap: 0 12px;
+  font-variant-numeric: tabular-nums;
+}
+#run-stats:empty { display: none; }
+#run-stats dd { margin: 0; text-align: right; }
 
 #panel {
   display: flex; flex-direction: column; overflow: hidden;
@@ -48,6 +54,8 @@ body {
 .hint { color: #6b7d88; font-size: 13px; margin: 0; }
 .tab h2 { font-size: 15px; margin: 0; }
 .tab input[type="number"] { width: 8em; }
+.tab select { max-width: 100%; }
+#rheology-params { display: grid; gap: 6px; }
 .tab label.check { display: flex; gap: 8px; align-items: center; font-size: 15px; color: inherit; padding: 4px 0; }
 #domain-stats, #mesh-stats { display: grid; grid-template-columns: auto auto; gap: 2px 12px; margin: 12px 0 4px; font-size: 13px; }
 #domain-stats dt, #mesh-stats dt { color: #4a5c68; }

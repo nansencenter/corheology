@@ -15,6 +15,7 @@
       <span><i class="open"></i>Open boundary (water)</span>
     </div>
     <output id="probe"></output>
+    <dl id="run-stats"></dl>
     <p id="credit"></p>
   </main>
 
@@ -34,20 +35,34 @@
 
     <section class="tab" id="tab-rheology">
       <label for="rheology">Rheology</label>
-      <select id="rheology">
-        <option value="freedrift">Free drift</option>
-        <option value="bbm" disabled>BBM (coming)</option>
-      </select>
-      <p class="hint">Parameters of the selected rheology will be listed here.</p>
+      <select id="rheology"></select>
+      <p class="hint" id="rheology-about"></p>
+      <div id="rheology-params"></div>
+      <p class="hint">BBM (Brittle Bingham–Maxwell) comes in stage 5.</p>
     </section>
     <section class="tab" id="tab-numerics" hidden>
-      <p class="hint">Numerical scheme, time step and sub-steps.</p>
+      <h2>Scheme</h2>
+      <p class="hint">Lagrangian P1 finite elements: velocities on nodes, ice and stress on triangles; nodes move with the ice. Water drag and Coriolis are implicit.</p>
+      <label for="dt">Time step, s</label>
+      <input id="dt" type="number" value="900" min="10" max="7200" step="10">
+      <label for="steps-per-frame">Time steps per screen update</label>
+      <input id="steps-per-frame" type="number" value="4" min="1" max="200" step="1">
+      <label for="min-area">Free drift: smallest triangle area, % of initial</label>
+      <input id="min-area" type="number" value="10" min="1" max="90" step="1">
+      <p class="hint">Without internal stress nothing stops ice squeezing into the coast. A node stops when moving it would shrink a triangle below this size, so ice piles up at most 100/this times thicker.</p>
     </section>
     <section class="tab" id="tab-forcing" hidden>
       <label for="wind-speed">Wind speed, m/s</label>
       <input id="wind-speed" type="number" value="10" min="0" max="40" step="1">
-      <label for="wind-dir">Wind direction, degrees (blowing towards)</label>
+      <label for="wind-dir">Wind direction on the map, ° clockwise from up (blowing towards)</label>
       <input id="wind-dir" type="number" value="0" min="0" max="359" step="5">
+      <p class="hint">Uniform and constant. Up on the map points from the North Pole towards Bering Strait, down towards Fram Strait.</p>
+      <h2>Drag</h2>
+      <label for="ca">Air drag coefficient C<sub>a</sub></label>
+      <input id="ca" type="number" value="0.0012" min="0" max="0.01" step="0.0001">
+      <label for="cw">Water drag coefficient C<sub>w</sub></label>
+      <input id="cw" type="number" value="0.0055" min="0" max="0.05" step="0.0005">
+      <p class="hint">Ocean currents are zero.</p>
     </section>
     <section class="tab" id="tab-mesh" hidden>
       <h2>Model domain</h2>
@@ -66,9 +81,21 @@
       <input id="seed" type="number" value="1" min="1" step="1">
       <dl id="mesh-stats"></dl>
       <p class="hint">Remeshing thresholds come in stage 4.</p>
+      <h2>Initial ice</h2>
+      <p class="hint" id="init-source"></p>
+      <label for="h-min">Minimum ice thickness where SIC &gt; 0, m</label>
+      <input id="h-min" type="number" value="0.1" min="0" max="2" step="0.05">
     </section>
     <section class="tab" id="tab-display" hidden>
-      <label class="check"><input type="checkbox" id="show-sic" checked> Sea-ice concentration</label>
+      <label for="field">Ice field</label>
+      <select id="field">
+        <option value="thickness">Ice thickness</option>
+        <option value="concentration">Concentration</option>
+        <option value="speed">Drift speed</option>
+        <option value="none">None</option>
+      </select>
+      <label class="check"><input type="checkbox" id="show-arrows" checked> Drift arrows</label>
+      <label class="check"><input type="checkbox" id="show-sic"> Background: SIC that defines the domain</label>
       <label class="check"><input type="checkbox" id="show-domain" checked> Shade water outside the domain</label>
       <label class="check"><input type="checkbox" id="show-mesh" checked> Mesh</label>
       <label class="check"><input type="checkbox" id="show-boundary" checked> Domain boundary</label>

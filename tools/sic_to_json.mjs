@@ -46,8 +46,11 @@ for (const j of rows) {
 }
 
 const date = input.match(/(\d{8})\d{4}\.nc$/)?.[1] ?? '';
+const header = execFileSync('ncdump', ['-h', input]).toString();
+const attr = name => header.match(new RegExp(`\\s:${name} = "([^"]*)"`))?.[1];
 const json = {
-  source: 'OSI SAF sea-ice concentration CDR v3 (OSI-450-a), doi:10.15770/EUM_SAF_OSI_0013',
+  source: [attr('title'), attr('product_id') && `(${attr('product_id')})`, attr('doi') && `doi:${attr('doi')}`]
+    .filter(Boolean).join(' '),
   copyright: 'Copyright EUMETSAT',
   date: date && `${date.slice(0, 4)}-${date.slice(4, 6)}-${date.slice(6)}`,
   proj: '+proj=laea +lat_0=90 +lon_0=0 +datum=WGS84',

@@ -1,15 +1,22 @@
-// Entry point of the user interface.
-// Stage 2: load the SIC grid, build the model domain and its boundaries,
-// generate the triangular mesh, draw the map.
-// The model itself (mesh, physics, rheology) is added in later stages.
+// Entry point of the user interface: loads the data, builds domain -> mesh ->
+// initial ice -> model, runs the model and draws it as it computes.
 
 import { loadGrid, toLatLon, LAND } from '../geo/grid.js';
+import { loadThickness } from '../geo/field.js';
 import { buildDomain, contour } from '../geo/domain.js';
 import { generateMesh } from '../mesh/generate.js';
+import { initialIce } from '../model/init.js';
+import { createModel } from '../model/model.js';
+import { RHEOLOGIES, byId, paramValues } from '../rheology/index.js';
 import { createMap } from '../render/map.js';
 
-const SIC_FILE = 'data/sic_19980315.json';
+const FILES = {
+  domainSIC: 'data/sic_19980315.json',   // defines the domain and its boundaries
+  initSIC: 'data/sic_20261101.json',     // initial concentration
+  initSIT: 'data/sit_20261101.json',     // initial thickness
+};
 const $ = id => document.getElementById(id);
+const num = id => Number($(id).value);
 
 // --- tabs -------------------------------------------------------------------
 const tabs = document.querySelectorAll('#tabs [role="tab"]');
@@ -23,36 +30,42 @@ for (const tab of tabs) {
   });
 }
 
-// --- run controls (no model yet) --------------------------------------------
-function setRunning(running) {
-  $('run').disabled = running;
-  $('stop').disabled = !running;
-}
-$('run').addEventListener('click', () => setRunning(true));
-$('stop').addEventListener('click', () => setRunning(false));
-$('restart').addEventListener('click', () => {
-  setRunning(false);
-  $('clock').textContent = 't = 0 h';
-});
-
-// --- map and domain ---------------------------------------------------------
-const map = createMap($('map'));
-let grid, domain, coast, mesh;
-
-function domainOptions() {
-  return {
-    minSIC: Number($('min-sic').value),
-    marginKm: Number($('margin').value),
-    minLat: Number($('min-lat').value),
-  };
-}
-
 const fmt = (v, unit = '', d = 0) =>
   `${v.toLocaleString('en', { minimumFractionDigits: d, maximumFractionDigits: d })} ${unit}`.trim();
 const list = rows => rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
 
+// --- rheology tab, built from the registry ----------------------------------
+$('rheology').innerHTML = RHEOLOGIES.map(r => `<option value="${r.id}">${r.name}</option>`).join('');
+let rheology = RHEOLOGIES[0];
+const rheologyValues = {};
+
+function showRheology() {
+  $('rheology-about').textContent = rheology.description + (rheology.reference ? ` ${rheology.reference}` : '');
+  const entries = Object.entries(rheology.params);
+  $('rheology-params').innerHTML = entries.length
+    ? entries.map(([k, d]) => `<label for="rp-${k}">${d.label}${d.unit ? `, ${d.unit}` : ''}</label>
+        <input id="rp-${k}" data-param="${k}" type="number" value="${rheologyValues[k] ?? d.value}"
+          min="${d.min ?? ''}" max="${d.max ?? ''}" step="${d.step ?? 'any'}">`).join('')
+    : '<p class="hint">No parameters.</p>';
+}
+$('rheology-params').addEventListener('change', e => {
+  const k = e.target.dataset.param;
+  if (k) rheologyValues[k] = Number(e.target.value);
+});
+$('rheology').addEventListener('change', e => {
+  rheology = byId(e.target.value);
+  showRheology();
+  restart();
+});
+showRheology();
+
+// --- state ------------------------------------------------------------------
+const map = createMap($('map'));
+let grid, sic0, sit0, domain, coast, mesh, model;
+let running = false;
+
 function rebuildDomain() {
-  domain = buildDomain(grid, domainOptions());
+  domain = buildDomain(grid, { minSIC: num('min-sic'), marginKm: num('margin'), minLat: num('min-lat') });
   const s = domain.stats;
   $('domain-stats').innerHTML = list([
     ['Domain area', fmt(s.areaKm2 / 1e3, 'thousand km²')],
@@ -65,7 +78,7 @@ function rebuildDomain() {
 }
 
 function rebuildMesh() {
-  mesh = generateMesh(domain, { h: Number($('resolution').value) * 1000, seed: Number($('seed').value) });
+  mesh = generateMesh(domain, { h: num('resolution') * 1000, seed: num('seed') });
   map.setData(grid, domain, coast, mesh);
   const s = mesh.stats;
   $('mesh-stats').innerHTML = list([
@@ -78,19 +91,75 @@ function rebuildMesh() {
     ['Closed / open boundary', `${fmt(s.closedKm)} / ${fmt(s.openKm, 'km')}`],
     ['Small islands left out', s.islandsDropped],
   ]);
+  restart();
 }
 
-for (const id of ['min-sic', 'margin', 'min-lat'])
-  $(id).addEventListener('change', rebuildDomain);
-for (const id of ['resolution', 'seed'])
-  $(id).addEventListener('change', rebuildMesh);
+function restart() {
+  if (!mesh) return;
+  stop();
+  const ice = initialIce(mesh, sic0, sit0, { hMin: num('h-min') });
+  model = createModel(mesh, ice, mesh.inside, rheology, {
+    params: paramValues(rheology, rheologyValues),
+    minAreaFrac: num('min-area') / 100,
+  });
+  show();
+}
 
-for (const [id, layer] of [['show-sic', 'sic'], ['show-domain', 'domain'],
+// --- run loop -----------------------------------------------------------------
+const forcing = () => ({ windSpeed: num('wind-speed'), windDir: num('wind-dir'), Ca: num('ca'), Cw: num('cw') });
+
+function frame() {
+  if (!running) return;
+  const t0 = performance.now();
+  const f = forcing(), p = paramValues(rheology, rheologyValues), dt = num('dt');
+  for (let k = 0; k < num('steps-per-frame'); k++) {
+    model.step(dt, f, p);
+    if (performance.now() - t0 > 40) break; // keep the page responsive
+  }
+  show();
+  requestAnimationFrame(frame);
+}
+
+function run() {
+  if (running || !model) return;
+  running = true;
+  $('run').disabled = true; $('stop').disabled = false;
+  requestAnimationFrame(frame);
+}
+function stop() {
+  running = false;
+  $('run').disabled = false; $('stop').disabled = true;
+}
+
+function show() {
+  map.setModel(model.state);
+  const s = model.stats();
+  const days = s.time / 86400;
+  $('clock').textContent = days < 2 ? `t = ${fmt(s.time / 3600, 'h')}` : `t = ${fmt(days, 'days', 1)}`;
+  $('run-stats').innerHTML = list([
+    ['Ice area', fmt(s.area / 1e12, 'million km²', 2)],
+    ['Ice volume', fmt(s.volume / 1e12, 'thousand km³', 2)],
+    ['Left through open boundary', fmt(s.exported.volume / 1e9, 'km³')],
+    ['Thickest ice', fmt(s.hmax, 'm', 1)],
+    ['Drift speed mean / max', `${fmt(s.vmean, '', 2)} / ${fmt(s.vmax, 'm/s', 2)}`],
+  ]);
+}
+
+$('run').addEventListener('click', run);
+$('stop').addEventListener('click', stop);
+$('restart').addEventListener('click', restart);
+
+for (const id of ['min-sic', 'margin', 'min-lat']) $(id).addEventListener('change', rebuildDomain);
+for (const id of ['resolution', 'seed']) $(id).addEventListener('change', rebuildMesh);
+for (const id of ['h-min', 'min-area']) $(id).addEventListener('change', restart);
+
+$('field').addEventListener('change', e => { map.layers.field = e.target.value; map.draw(); });
+for (const [id, layer] of [['show-sic', 'sic'], ['show-domain', 'domain'], ['show-arrows', 'arrows'],
   ['show-mesh', 'mesh'], ['show-boundary', 'boundary'], ['show-graticule', 'graticule']]) {
   $(id).addEventListener('change', e => { map.layers[layer] = e.target.checked; map.draw(); });
 }
 
-// value under the cursor
+// position under the cursor
 $('map').addEventListener('mousemove', e => {
   if (!grid) return;
   const r = e.currentTarget.getBoundingClientRect();
@@ -100,20 +169,25 @@ $('map').addEventListener('mousemove', e => {
   if (i < 0 || j < 0 || i >= grid.nx || j >= grid.ny) { $('probe').textContent = ''; return; }
   const k = j * grid.nx + i;
   const [lat, lon] = toLatLon(x, y);
-  const v = grid.sic[k];
-  const what = v === LAND ? 'land' : `SIC ${v}%${domain.mask[k] ? ', in domain' : ''}`;
+  const what = grid.sic[k] === LAND ? 'land' : domain.mask[k] ? 'in domain' : 'outside domain';
   $('probe').textContent =
     `${lat.toFixed(1)}°N ${Math.abs(lon).toFixed(1)}°${lon >= 0 ? 'E' : 'W'} · ${what}`;
 });
 $('map').addEventListener('mouseleave', () => { $('probe').textContent = ''; });
 
+// --- load data ------------------------------------------------------------------
 try {
-  grid = await loadGrid(SIC_FILE);
+  [grid, sic0, sit0] = await Promise.all([
+    loadGrid(FILES.domainSIC), loadGrid(FILES.initSIC), loadThickness(FILES.initSIT),
+  ]);
   coast = contour(Uint8Array.from(grid.sic, v => v === LAND), grid.nx, grid.ny, grid);
   $('map-note').textContent = '';
-  $('credit').textContent = `Sea-ice concentration ${grid.date}, OSI SAF CDR v3 · ${grid.copyright}`;
+  $('credit').textContent = `Domain: OSI SAF SIC CDR ${grid.date}. Initial ice: OSI SAF SIC ICDR (AMSR) ${sic0.date}, ` +
+    `AWI CS2SMOS thickness ${sit0.period}. SIC copyright EUMETSAT.`;
+  $('init-source').textContent = `Concentration: OSI SAF ${sic0.date}. Thickness: CS2SMOS ${sit0.period}.`;
   rebuildDomain();
+  if (location.hash === '#run') run(); // link straight to a running model
 } catch (err) {
-  $('map-note').textContent = `Could not load ${SIC_FILE}: ${err.message}`;
+  $('map-note').textContent = `Could not load data: ${err.message}`;
   console.error(err);
 }

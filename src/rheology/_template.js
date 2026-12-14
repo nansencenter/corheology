@@ -1,0 +1,48 @@
+// Template for a new rheology. Copy this file, rename it, fill it in, and add
+// one line to src/rheology/index.js. The control panel builds the parameter
+// inputs from `params` automatically.
+//
+// A rheology only turns strain rate (and its own memory) into stress. It does
+// not move nodes, know about the mesh, or handle boundaries: the numerics and
+// physics modules do that.
+//
+// All per-element arrays are typed arrays of length ne (number of triangles).
+// Elements can be removed during a run (ice leaving through an open boundary);
+// the model then compacts every array in the object returned by createState,
+// so keep all per-element memory there, one value per element per array.
+
+export default {
+  id: 'template',                      // unique, used in code and URLs
+  name: 'Template rheology',           // shown in the Rheology tab
+  description: 'One sentence on what it does.',
+  reference: 'Author et al. (year), Journal, doi',
+
+  // Parameters shown in the Rheology tab. `value` is the default.
+  params: {
+    E: { value: 5.96e8, min: 0, max: 1e10, step: 1e7, unit: 'Pa', label: 'Young modulus' },
+  },
+
+  // Per-element memory, e.g. stress for elastic rheologies or damage.
+  createState(ne, p) {
+    return { sxx: new Float64Array(ne), syy: new Float64Array(ne), sxy: new Float64Array(ne) };
+  },
+
+  // Called every time step. ctx holds, per element (length ne):
+  //   exx, eyy, exy   strain rate, 1/s
+  //   h               effective ice thickness (volume per area), m
+  //   c               concentration, 0..1
+  //   area            element area, m²
+  // and also: ne, dt (s), p (parameter values by name), state (from createState).
+  // Write the vertically averaged stress (Pa) into ctx.sxx, ctx.syy, ctx.sxy.
+  // The model turns it into nodal forces as ∇·(h σ).
+  stress(ctx) {
+    const { ne, exx, eyy, exy, dt, p, state } = ctx;
+    for (let e = 0; e < ne; e++) {
+      // example: linear elastic memory, σ += E dt ε̇ (not a useful sea-ice rheology)
+      state.sxx[e] += p.E * dt * exx[e];
+      state.syy[e] += p.E * dt * eyy[e];
+      state.sxy[e] += p.E * dt * exy[e];
+      ctx.sxx[e] = state.sxx[e]; ctx.syy[e] = state.syy[e]; ctx.sxy[e] = state.sxy[e];
+    }
+  },
+};

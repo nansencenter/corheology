@@ -40,7 +40,8 @@ code, try a new sea-ice rheology, and propose it through a pull request.
 - **Boundaries in motion.** Nodes on closed (land) boundaries stay fixed, so ice
   pushed against land piles up: each triangle keeps its ice area and volume, so
   concentration rises to 1 and the ice then gets thicker. Triangles that drift
-  out through an open boundary are removed with their ice.
+  out through an open boundary are removed with their ice (checked every 4
+  steps).
 - **Remeshing.** As the mesh moves with the ice, it is repaired locally:
   edges shorter than half the resolution are collapsed, edges longer than 1.8 ×
   the resolution are split, edges of thin triangles are flipped, and flat

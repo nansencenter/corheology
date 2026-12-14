@@ -14,8 +14,8 @@
 //   4. nodes move; closed-boundary (land) nodes stay fixed
 //   5. ice area and volume are conserved per element: c, h scale with 1/area,
 //      c is capped at 1 (extra volume piles up as thicker ice)
-//   6. triangles whose centre has left the domain through an open boundary are
-//      removed, with their ice ("exported")
+//   6. every `exportEvery` steps, triangles whose centre has left the domain
+//      through an open boundary are removed, with their ice ("exported")
 //   7. if triangles have become too small, too large or too thin, the mesh is
 //      repaired locally (mesh/remesh.js), moving ice conservatively
 //
@@ -53,20 +53,26 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
   const minArea = 0.01 * hRes * hRes * Math.sqrt(3) / 4;
   let remeshOpts = { ...REMESH_DEFAULTS, ...opts.remesh }, remeshOn = opts.remeshOn ?? true;
   let quietSteps = 0;                                 // back-off after a pass that changed nothing
+  // Open-boundary check interval, steps. Ice moves < 1 km per step, so a
+  // triangle may drift a few km past the open boundary before it is removed;
+  // out there it only feels wind and water, like the ice it left.
+  let exportEvery = opts.exportEvery ?? 4, exportIn = 0;
 
   function alloc(n) {
     return { area: new Float64Array(n), nx: new Float64Array(3 * n), ny: new Float64Array(3 * n) };
   }
 
-  // work arrays, reused every step (reallocated only when triangles are removed)
+  // work arrays, reused every step (reallocated only after remeshing;
+  // removing triangles shrinks them in place, see removeElements)
   function buffers(nn, ne) {
     const F = n => new Float64Array(n);
     return {
       exx: F(ne), eyy: F(ne), exy: F(ne), sxx: F(ne), syy: F(ne), sxy: F(ne), oldArea: F(ne),
       fx: F(nn), fy: F(nn), mass: F(nn), iceArea: F(nn), ox: F(nn), oy: F(nn),
-      gone: new Uint8Array(ne),
+      gone: new Uint8Array(ne), used: new Int32Array(nn),
     };
   }
+  const NODE_BUF = ['fx', 'fy', 'mass', 'iceArea', 'ox', 'oy', 'used'];
 
   function step(dt, forcing, params) {
     const { x, y, u, v, tri, g, c, h, buf } = s;
@@ -123,19 +129,18 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
     }
 
     // 6. open boundary: drop triangles whose centre left the domain
-    let nGone = 0;
-    for (let e = 0; e < ne; e++) {
-      const a = tri[3 * e], b = tri[3 * e + 1], d = tri[3 * e + 2];
-      gone[e] = inside((x[a] + x[b] + x[d]) / 3, (y[a] + y[b] + y[d]) / 3) ? 0 : 1;
-      if (gone[e]) {
-        nGone++;
-        s.exported.area += c[e] * g.area[e]; s.exported.volume += h[e] * g.area[e];
+    if (--exportIn < 0) {
+      exportIn = exportEvery - 1;
+      let nGone = 0;
+      for (let e = 0; e < ne; e++) {
+        const a = tri[3 * e], b = tri[3 * e + 1], d = tri[3 * e + 2];
+        gone[e] = inside((x[a] + x[b] + x[d]) / 3, (y[a] + y[b] + y[d]) / 3) ? 0 : 1;
+        if (gone[e]) {
+          nGone++;
+          s.exported.area += c[e] * g.area[e]; s.exported.volume += h[e] * g.area[e];
+        }
       }
-    }
-    if (nGone) {
-      const keep = [];
-      for (let e = 0; e < ne; e++) if (!gone[e]) keep.push(e);
-      removeElements(keep);
+      if (nGone) removeElements(gone);
     }
 
     // 7. remeshing
@@ -163,31 +168,49 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
   function setOptions(o) {
     if (o.maxPile !== undefined) maxPile = o.maxPile;
     if (o.remeshOn !== undefined) remeshOn = o.remeshOn;
+    if (o.exportEvery !== undefined) exportEvery = Math.max(1, o.exportEvery);
     if (o.remesh) { remeshOpts = { ...REMESH_DEFAULTS, ...o.remesh }; quietSteps = 0; }
   }
 
-  function removeElements(keep) {
-    const pick = arr => Float64Array.from(keep, e => arr[e]);
-    s.c = pick(s.c); s.h = pick(s.h);
-    for (const [k, arr] of Object.entries(s.rstate))
-      s.rstate[k] = arr.constructor.from(keep, e => arr[e]);
-    const tri = new Uint32Array(3 * keep.length);
-    keep.forEach((e, k) => tri.set(s.tri.subarray(3 * e, 3 * e + 3), 3 * k));
-    // drop nodes no longer used
-    const used = new Int32Array(s.x.length).fill(-1);
-    let n = 0;
-    for (const i of tri) if (used[i] < 0) used[i] = 0;
-    for (let i = 0; i < used.length; i++) if (used[i] === 0) used[i] = n++;
-    for (let k = 0; k < tri.length; k++) tri[k] = used[tri[k]];
-    for (const key of ['x', 'y', 'u', 'v', 'fixed']) {
-      const arr = s[key], out = new arr.constructor(n);
-      for (let i = 0; i < used.length; i++) if (used[i] >= 0) out[used[i]] = arr[i];
-      s[key] = out;
+  // Remove the triangles flagged in `gone`, and the nodes no longer used.
+  // Arrays are compacted in place (kept entries move to the front, order is
+  // preserved) and then replaced by shorter views of the same memory, so
+  // nothing is reallocated. The views stay valid until the next remeshing
+  // pass, which builds new arrays.
+  function removeElements(gone) {
+    const ne = s.tri.length / 3, nn = s.x.length, { tri, g, buf } = s;
+    const eArrays = [s.c, s.h, g.area, ...Object.values(s.rstate)];
+    let k = 0;
+    for (let e = 0; e < ne; e++) {
+      if (gone[e]) continue;
+      if (k !== e) {
+        for (const arr of eArrays) arr[k] = arr[e];
+        for (let j = 0; j < 3; j++) {
+          tri[3 * k + j] = tri[3 * e + j];
+          g.nx[3 * k + j] = g.nx[3 * e + j]; g.ny[3 * k + j] = g.ny[3 * e + j];
+        }
+      }
+      k++;
     }
-    s.tri = tri;
-    s.g = alloc(keep.length);
-    s.buf = buffers(n, keep.length);
-    geometry(s.x, s.y, s.tri, s.g);
+    // renumber nodes: used[i] = new index, or -1 if the node is no longer used
+    const used = buf.used.fill(-1);
+    for (let q = 0; q < 3 * k; q++) used[tri[q]] = 0;
+    let n = 0;
+    for (let i = 0; i < nn; i++) if (used[i] === 0) used[i] = n++;
+    for (let q = 0; q < 3 * k; q++) tri[q] = used[tri[q]];
+    const nArrays = [s.x, s.y, s.u, s.v, s.fixed];
+    for (let i = 0; i < nn; i++) {
+      const j = used[i];
+      if (j >= 0 && j !== i) for (const arr of nArrays) arr[j] = arr[i];
+    }
+    // shorter views
+    s.c = s.c.subarray(0, k); s.h = s.h.subarray(0, k);
+    for (const key of Object.keys(s.rstate)) s.rstate[key] = s.rstate[key].subarray(0, k);
+    s.tri = tri.subarray(0, 3 * k);
+    for (const key of ['x', 'y', 'u', 'v', 'fixed']) s[key] = s[key].subarray(0, n);
+    s.g = { area: g.area.subarray(0, k), nx: g.nx.subarray(0, 3 * k), ny: g.ny.subarray(0, 3 * k) };
+    for (const key of Object.keys(buf))
+      buf[key] = buf[key].subarray(0, NODE_BUF.includes(key) ? n : k);
   }
 
   function setRheology(r, params) {

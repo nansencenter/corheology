@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>corheology – sea-ice model</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main id="map-pane">
+    <canvas id="map" aria-label="Arctic map"></canvas>
+    <p id="map-note">Arctic map will appear here (stage 1).</p>
+  </main>
+
+  <aside id="panel">
+    <header>
+      <h1>corheology</h1>
+      <p>Lagrangian sea-ice model in the browser</p>
+    </header>
+
+    <nav role="tablist" id="tabs">
+      <button role="tab" data-tab="rheology" aria-selected="true">Rheology</button>
+      <button role="tab" data-tab="numerics">Numerics</button>
+      <button role="tab" data-tab="forcing">Forcing</button>
+      <button role="tab" data-tab="mesh">Mesh</button>
+      <button role="tab" data-tab="display">Display</button>
+    </nav>
+
+    <section class="tab" id="tab-rheology">
+      <label for="rheology">Rheology</label>
+      <select id="rheology">
+        <option value="freedrift">Free drift</option>
+        <option value="bbm" disabled>BBM (coming)</option>
+      </select>
+      <p class="hint">Parameters of the selected rheology will be listed here.</p>
+    </section>
+    <section class="tab" id="tab-numerics" hidden>
+      <p class="hint">Numerical scheme, time step and sub-steps.</p>
+    </section>
+    <section class="tab" id="tab-forcing" hidden>
+      <label for="wind-speed">Wind speed, m/s</label>
+      <input id="wind-speed" type="number" value="10" min="0" max="40" step="1">
+      <label for="wind-dir">Wind direction, degrees (blowing towards)</label>
+      <input id="wind-dir" type="number" value="0" min="0" max="359" step="5">
+    </section>
+    <section class="tab" id="tab-mesh" hidden>
+      <p class="hint">Resolution and remeshing thresholds.</p>
+    </section>
+    <section class="tab" id="tab-display" hidden>
+      <p class="hint">Field to show: thickness, concentration, damage, speed or the mesh.</p>
+    </section>
+
+    <footer id="controls">
+      <span id="clock">t = 0 h</span>
+      <button id="run">Run</button>
+      <button id="stop" disabled>Stop</button>
+      <button id="restart">Restart</button>
+    </footer>
+  </aside>
+
+  <script type="module" src="src/app/main.js"></script>
+</body>
+</html>

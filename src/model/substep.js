@@ -23,7 +23,8 @@
 // job: plain data, shared between threads (SharedArrayBuffers) when K > 1
 //   K                  number of threads
 //   eSplit, nSplit     Int32Array(K + 1): triangle and node ranges per thread
-//   tri, nx, ny, area  mesh (see numerics/fem.js), hs slab thickness
+//   tri, nx, ny, area  mesh (see numerics/fem.js), size mean edge length per
+//                      triangle, hs slab thickness
 //   c, h               concentration, effective thickness
 //   u, v, mass, iceArea, cor, fixed, fx, fy   per node (see physics/momentum.js)
 //   exx, eyy, exy, sxx, syy, sxy               per triangle work arrays
@@ -88,7 +89,8 @@ export function runSubsteps(job, id, rh, work) {
   const state = {};
   for (const k of Object.keys(job.state)) state[k] = E(job.state[k]);
   const ctx = {
-    ne: e1 - e0, dt: job.dt, dx: job.dx, res: job.res, p: job.params, state, h: E(job.h), c: E(job.c), area: g.area, work,
+    ne: e1 - e0, dt: job.dt, dx: job.dx, res: job.res, p: job.params, state, h: E(job.h), c: E(job.c),
+    area: g.area, size: E(job.size), work,
     exx: E(job.exx), eyy: E(job.eyy), exy: E(job.exy), sxx: E(job.sxx), syy: E(job.syy), sxy: E(job.sxy),
   };
   if (rh.prepare) rh.prepare(ctx);                  // per-step terms, fixed during sub-steps

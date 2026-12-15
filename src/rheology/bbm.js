@@ -10,10 +10,12 @@
 // Notation (as in the whole model; see model.js):
 //   c          concentration A, 0..1
 //   h          effective thickness, m (ice volume per unit area)
-//   hs = h/c   slab thickness, m: the paper's h in ∇·(σ h) and in Pmax
+//   hs = h/c   slab thickness, m: the paper's h in ∇·(σ h)
 //   σ          vertically averaged stress, Pa (negative = compression)
 //   ε̇          strain rate, 1/s;  ε̇12 = ½(∂u/∂y + ∂v/∂x)
 //   d          damage, 0 ≤ d < 1
+//
+// Where c ≤ 0.1 there is no stress and no damage (as in the neXtSIM code).
 //
 // Constitutive equation (37), with damage held fixed within a sub-step:
 //   dσ/dt = E K:ε̇ − σ/λ (1 + P)
@@ -27,7 +29,9 @@
 //                                    towards Pmax                         (39)
 //      = −1        if −Pmax ≤ σN < 0 purely elastic
 //      =  0        if σN ≥ 0         divergence: visco-elastic
-//   Pmax = P* (hs / h0)^n e^(−C(1−A)),  h0 = 1 m                        (40)
+//   Pmax = P* (h / h0)^n e^(−C(1−A)),  h0 = 1 m                         (40)
+//        with h the effective thickness, as in the neXtSIM code (the paper
+//        writes the slab thickness)
 //   σN = (σ11 + σ22)/2,  τ = √(¼(σ11 − σ22)² + σ12²)                (33, 34)
 //
 // Time stepping, semi-implicit in the relaxation term (42):
@@ -39,19 +43,24 @@
 // with R the mesh resolution as neXtSIM measures it: √(mean triangle area) of
 // the initial mesh (ctx.res; ≈ 0.65 × the mean edge length).
 //   d_crit = −N / σN          if σN < −N                         (45)
-//          = c / (τ + μ σN)   if τ > c − μ σN
-// (if both apply, the smaller d_crit, so the stress ends inside both limits).
-// If 0 < d_crit < 1 the stress is outside the envelope and
-//   d ← d + (1 − d_crit)(1 − d) f,   σ ← σ' − (1 − d_crit) σ' f          (43, 44)
-// with f = 1 (Ólason et al. 2026: the stress returns to the envelope in one
-// sub-step) or, with the option `slowDamage`, f = Δt / t_d (Ólason et al.
-// 2022, Eqs. 36, 38), t_d = Δx / c_E, c_E = √(E / (2 (1 + ν) ρ)) the shear-wave
-// speed (2022, Eq. 29).
+//          = c / (τ + μ σN)   otherwise
+// If 0 < d_crit < 1 the stress is outside the envelope, and, as in the neXtSIM
+// code (Ólason et al., 2022, Eqs. 36, 38; 2026, Eq. 114),
+//   d ← d + (1 − d_crit)(1 − d) Δt/t_d,   σ ← σ' − (1 − d_crit) σ' Δt/t_d
+//   t_d = Δx / c_s,  c_s = √(E / (2 (1 + ν) ρ))   (shear-wave speed, 2022 Eq. 29)
+// with Δx the triangle's mean edge length (ctx.size) and E its current, damaged
+// elasticity. Damage thus grows over t_d: each sub-step takes the stress a
+// fraction Δt/t_d (typically 0.05–0.15) of the way back to the envelope, so it
+// lies outside the envelope for a while. With the option slowDamage = 0,
+// Δt/t_d is replaced by 1 and the stress returns in one sub-step (Ólason et
+// al., 2026, Eqs. 43, 44: the scheme that paper describes for neXtSIM2; the
+// neXtSIM code of 2026-08 uses t_d).
 //
-// Healing (2022, Eq. 32): ḋ = −1 / t_h with t_h = k_th / ΔT. The model has no
-// thermodynamics yet, so t_h is a parameter (15 days = 15 days/20 K × 20 K).
-// Applied every sub-step as d ← max(0, d − Δt / t_h), which adds up to the
-// same as once per model time step.
+// Healing (2022, Eq. 32), as in the neXtSIM code: ḋ = −e^(−C(1−A)) / t_h, so
+// ice in lower concentration heals more slowly; t_h = k_th / ΔT. The model has
+// no thermodynamics yet, so t_h is a parameter (15 days, neXtSIM's operational
+// value at ΔT = 20 K). Applied every sub-step, after damage, as
+// d ← max(0, d − Δt e^(−C(1−A)) / t_h).
 //
 // The stress equation is explicit in the strain rate, so it is stepped with
 // sub-steps short enough for elastic waves to cross at most `courant` of the
@@ -61,6 +70,8 @@
 // Squeezed triangles therefore get more sub-steps.
 
 import { PHYSICS, H_FLOOR } from '../physics/momentum.js';
+
+const MIN_C = 0.1;            // no stress and no damage at or below this concentration
 
 export default {
   id: 'bbm',
@@ -82,7 +93,7 @@ export default {
     mu: { value: 0.7, min: 0, max: 2, step: 0.05, label: 'Internal friction coefficient μ' },
     Nref: { value: 1e10, min: 1e6, max: 1e12, step: 1e9, unit: 'Pa', label: 'Compressive stress limit at the reference scale N_ref' },
     heal: { value: 15, min: 0.1, max: 1000, step: 1, unit: 'days', label: 'Healing time t_h' },
-    slowDamage: { value: 0, min: 0, max: 1, step: 1, label: 'Damage over t_d (1: Ólason 2022; 0: 2026, at once)' },
+    slowDamage: { value: 1, min: 0, max: 1, step: 1, label: 'Damage over t_d (1: as the neXtSIM code; 0: at once, Ólason 2026)' },
     courant: { value: 0.5, min: 0.05, max: 2, step: 0.05, label: 'Sub-step Courant number' },
   },
 
@@ -92,7 +103,7 @@ export default {
     let rate = 0;                                  // largest c_E / altitude, 1/s
     for (let e = 0; e < ne; e++) {
       const A = c[e];
-      if (!(A > 0) || !(alt[e] > 0)) continue;
+      if (!(A > MIN_C) || !(alt[e] > 0)) continue;           // no stress there
       const cE2 = k * (1 - state.d[e]) * Math.exp(-p.C * (1 - A)) * (h[e] / A) / Math.max(h[e], H_FLOOR);
       rate = Math.max(rate, Math.sqrt(cE2) / alt[e]);
     }
@@ -116,15 +127,15 @@ export default {
     const { conc, Pmax } = work;
     for (let e = 0; e < ne; e++) {
       const A = c[e];
-      if (A > 0) {
+      if (A > MIN_C) {
         conc[e] = Math.exp(-p.C * (1 - A));                       // e^(−C(1−A))
-        Pmax[e] = p.Pstar * Math.pow(h[e] / A, p.n) * conc[e];    // h / A = slab thickness, h0 = 1 m
-      } else conc[e] = Pmax[e] = 0;                               // open water
+        Pmax[e] = p.Pstar * Math.pow(h[e], p.n) * conc[e];        // effective thickness, h0 = 1 m
+      } else conc[e] = Pmax[e] = 0;                               // (nearly) open water: no stress
     }
   },
 
   stress(ctx) {
-    const { ne, exx, eyy, exy, dt, dx, res, p, state, work } = ctx;
+    const { ne, exx, eyy, exy, dt, res, size, p, state, work } = ctx;
     const { sxx, syy, sxy, d } = state;
     const { conc, Pmax } = work;
     const out1 = ctx.sxx, out2 = ctx.syy, out3 = ctx.sxy;
@@ -136,15 +147,14 @@ export default {
     const healStep = dt / (p.heal * 86400);
     const slow = !!p.slowDamage, shear = 1 / (2 * (1 + nu) * PHYSICS.rhoIce);
     for (let e = 0; e < ne; e++) {
-      const cf = conc[e];
-      if (cf === 0) {                                      // open water: no stress
-        sxx[e] = syy[e] = sxy[e] = 0;
+      const cf = conc[e];                                  // e^(−C(1−A)), 0 where c ≤ MIN_C
+      if (cf === 0) {                                      // (nearly) open water
+        sxx[e] = syy[e] = sxy[e] = 0; d[e] = 0;
         out1[e] = out2[e] = out3[e] = 0;
         continue;
       }
       let de = d[e];
-      if (de > 0) { de -= healStep; if (de < 0) de = 0; }   // healing
-      const q = (1 - de) * cf;                             // (1 − d) e^(−C(1−A))
+      const q = (1 - de) * cf;
       const E = Y * q;
       const lambda = lambda0 * (pow4 ? (q * q) * (q * q) : Math.pow(q, am1));
       let s1 = sxx[e], s2 = syy[e], s3 = sxy[e];
@@ -157,18 +167,20 @@ export default {
       s2 = r * (k * (nu * e1 + e2) + s2);
       s3 = r * (k * (1 - nu) * exy[e] + s3);
 
-      // damage: bring σ' back onto the envelope
+      // damage: move σ' towards the envelope (onto it with slowDamage = 0)
       const sN1 = 0.5 * (s1 + s2), half = 0.5 * (s1 - s2);
       const tau = Math.sqrt(half * half + s3 * s3);
-      let dcrit = 1;
-      if (sN1 < -Nmax) dcrit = -Nmax / sN1;
-      if (tau > coh - mu * sN1) dcrit = Math.min(dcrit, coh / (tau + mu * sN1));
+      // d_crit = c / (τ + μ σN) is in (0, 1) exactly when τ > c − μ σN
+      const dcrit = sN1 < -Nmax ? -Nmax / sN1 : (tau > coh - mu * sN1 ? coh / (tau + mu * sN1) : 1);
       if (dcrit > 0 && dcrit < 1) {
-        const w = slow ? Math.min(1, dt * Math.sqrt(E * shear) / dx) : 1;   // Δt / t_d
+        // Δt / t_d (≤ 1 for safety; the sub-steps keep it well below)
+        const w = slow ? Math.min(1, dt * Math.sqrt(E * shear) / size[e]) : 1;
         de += (1 - dcrit) * (1 - de) * w;
         const keep = 1 - (1 - dcrit) * w;
         s1 *= keep; s2 *= keep; s3 *= keep;
       }
+      // healing, slower in lower concentration
+      if (de > 0) { de -= healStep * cf; if (de < 0) de = 0; }
       d[e] = de; sxx[e] = s1; syy[e] = s2; sxy[e] = s3;
       out1[e] = s1; out2[e] = s2; out3[e] = s3;
     }

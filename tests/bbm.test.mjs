@@ -16,12 +16,12 @@ const p = paramValues(bbm);
 
 // one element, fully covered by 1 m ice, given strain rate and initial stress
 // (damage d0; returns the stress, and the new damage as a 4th value)
-function one({ exx = 0, eyy = 0, exy = 0, s = [0, 0, 0], c = 1, h = 1, dt = 10, dx = 1e4, res = 0.65 * dx, d0 = 0, pp = p } = {}) {
+function one({ exx = 0, eyy = 0, exy = 0, s = [0, 0, 0], c = 1, h = 1, dt = 10, dx = 1e4, res = 0.65 * dx, size = dx, d0 = 0, pp = p } = {}) {
   const state = bbm.createState(1, pp);
   [state.sxx[0], state.syy[0], state.sxy[0]] = s;
   state.d[0] = d0;
   const F = v => Float64Array.of(v);
-  const ctx = { ne: 1, dt, dx, res, p: pp, state, h: F(h), c: F(c), area: F(1e8),
+  const ctx = { ne: 1, dt, dx, res, size: F(size), p: pp, state, h: F(h), c: F(c), area: F(1e8),
     exx: F(exx), eyy: F(eyy), exy: F(exy), sxx: F(0), syy: F(0), sxy: F(0), work: {} };
   bbm.prepare(ctx);
   bbm.stress(ctx);
@@ -29,6 +29,7 @@ function one({ exx = 0, eyy = 0, exy = 0, s = [0, 0, 0], c = 1, h = 1, dt = 10, 
 }
 const inv = ([sxx, syy, sxy]) => [0.5 * (sxx + syy), Math.sqrt(0.25 * (sxx - syy) ** 2 + sxy ** 2)];
 const strong = { ...p, cref: 1e15 };                 // no damage: tests of the viscous part only
+const instant = { ...p, slowDamage: 0 };             // stress back on the envelope in one sub-step
 const cohesion = res => p.cref * Math.sqrt(p.lref / res);   // res: √(mean triangle area)
 const close = (a, b, tol = 1e-12) => assert.ok(Math.abs(a - b) <= tol * Math.max(1, Math.abs(b)), `${a} vs ${b}`);
 
@@ -73,12 +74,12 @@ test('BBM: no stress in open water; stiffness falls with concentration as e^(−
   close(part / full, Math.exp(-p.C * 0.1), 1e-9);
 });
 
-test('BBM damage: stress outside the Mohr–Coulomb envelope returns onto it', () => {
+test('BBM damage at once (slowDamage = 0): stress outside the envelope returns onto it', () => {
   const res = 6.5e3, c = cohesion(res);
   for (const s of [[2e4, -1e4, 5e3], [-3e4, 1e4, 2e4], [1e4, 1e4, 0], [-5e4, -5e4, 6e4]]) {
     const [sN0, tau0] = inv(s);
     assert.ok(tau0 > c - p.mu * sN0, 'starts outside');
-    const out = one({ s, dt: 1e-6, res, d0: 0.2 });       // tiny dt: σ' ≈ σⁿ
+    const out = one({ s, dt: 1e-6, res, d0: 0.2, pp: instant });   // tiny dt: σ' ≈ σⁿ
     const [sN, tau] = inv(out);
     close(tau, c - p.mu * sN, 1e-6);
     const dcrit = c / (tau0 + p.mu * sN0);
@@ -89,21 +90,66 @@ test('BBM damage: stress outside the Mohr–Coulomb envelope returns onto it', (
 
 test('BBM damage: compression beyond N is capped at N', () => {
   const res = 6.5e3, N = p.Nref * Math.sqrt(p.lref / res), s0 = -2 * N;
-  const out = one({ s: [s0, s0, 0], dt: 1e-6, res });
+  const out = one({ s: [s0, s0, 0], dt: 1e-6, res, pp: instant });
   close(inv(out)[0], -N, 1e-6);
 });
 
-test('BBM damage over t_d (Ólason 2022) is slower; damage heals at 1/t_h', () => {
-  const dx = 1e4, dt = 2, s = [2e4, -1e4, 5e3];
-  const fast = one({ s, dt, dx, d0: 0 })[3];
-  const slow = one({ s, dt, dx, d0: 0, pp: { ...p, slowDamage: 1 } })[3];
-  assert.ok(slow > 0 && slow < fast);
-  const cE = Math.sqrt(p.Y / (2 * (1 + p.nu) * 917));
-  close(slow / fast, dt * cE / dx, 1e-3);
-  // inside the envelope: only healing
-  const d = one({ s: [-10, -10, 0], dt: 86400, d0: 0.5 })[3];
-  close(d, 0.5 - 1 / p.heal, 1e-9);
+test('BBM damage over t_d (default, as the neXtSIM code): Δd = (1 − d)(1 − d_crit) Δt/t_d', () => {
+  const res = 6.5e3, size = 9e3, dt = 2, s = [2e4, -1e4, 5e3], d0 = 0.3;
+  const out = one({ s, dt, res, size, d0, pp: strong });          // σ' without damage
+  const [sN1, tau1] = inv(out);
+  const dcrit = cohesion(res) / (tau1 + p.mu * sN1);
+  assert.ok(dcrit > 0 && dcrit < 1, 'outside the envelope');
+  const E = p.Y * (1 - d0);
+  const w = dt * Math.sqrt(E / (2 * (1 + p.nu) * 917)) / size;     // Δt / t_d, t_d = Δx / c_s
+  assert.ok(w > 0.01 && w < 1);
+  const got = one({ s, dt, res, size, d0 });
+  close(got[3], d0 + (1 - dcrit) * (1 - d0) * w - dt / (p.heal * 86400), 1e-9);
+  for (let i = 0; i < 3; i++) close(got[i], out[i] * (1 - (1 - dcrit) * w), 1e-9);
+  // smaller triangles damage faster
+  assert.ok(one({ s, dt, res, size: size / 2, d0 })[3] > got[3]);
+});
+
+test('BBM damage over t_d: the stress approaches the envelope over several sub-steps, from outside', () => {
+  const res = 6.5e3, size = 1e4, dt = 3, c = cohesion(res);
+  let s = [2e4, -1e4, 5e3], d = 0, prev = Infinity, k = 0;
+  for (; k < 200 && prev > 1e-3 * c; k++) {
+    const out = one({ s, dt, res, size, d0: d });
+    s = out.slice(0, 3); d = out[3];
+    const [sN, tau] = inv(s), excess = tau - (c - p.mu * sN);
+    assert.ok(excess < prev, `sub-step ${k}: the excess ${excess} grows`);
+    if (k === 0) assert.ok(excess > 0.5 * c, 'still well outside after one sub-step');
+    prev = excess;
+  }
+  // near the envelope the excess falls by a factor of about 1 − Δt/t_d per
+  // sub-step, so the stress approaches it from outside without reaching it
+  // (here the viscous relaxation in tension finally takes it inside, after
+  // about 80 sub-steps)
+  assert.ok(prev <= 1e-3 * c && k > 20, `within 0.1% of the cohesion after ${k} sub-steps (excess ${prev})`);
+});
+
+test('BBM healing: d falls at e^(−C(1−A)) / t_h, slower in lower concentration', () => {
+  const d1 = one({ s: [-10, -10, 0], dt: 86400, d0: 0.5 })[3];
+  close(d1, 0.5 - 1 / p.heal, 1e-9);
+  const A = 0.95, d2 = one({ s: [-10, -10, 0], c: A, h: A, dt: 86400, d0: 0.5 })[3];
+  close(d2, 0.5 - Math.exp(-p.C * (1 - A)) / p.heal, 1e-9);
   assert.equal(one({ s: [-10, -10, 0], dt: 86400 * 100, d0: 0.5 })[3], 0);
+});
+
+test('BBM: no stress and no damage where c ≤ 0.1', () => {
+  assert.deepEqual(one({ exx: -1e-6, s: [-1e3, -1e3, 0], c: 0.1, h: 0.1, d0: 0.5 }), [0, 0, 0, 0]);
+  const [sxx, , , d] = one({ exx: -1e-6, s: [-1e3, -1e3, 0], c: 0.11, h: 0.11, d0: 0.5 });
+  assert.ok(sxx < 0 && d > 0.4);
+});
+
+test('BBM: the ridging threshold Pmax uses the effective thickness (as the neXtSIM code)', () => {
+  const A = 0.98, h = 1.96, dt = 1e4;                // slab thickness 2 m
+  const conc = Math.exp(-p.C * (1 - A)), Pmax = p.Pstar * h ** p.n * conc;
+  const s0 = -4 * Pmax, [r] = one({ s: [s0, s0, 0], c: A, h, dt });
+  const lambda = p.lambda0 * conc ** (p.alpha - 1);
+  close(r, s0 * lambda / (lambda + dt * (1 + Pmax / s0)), 1e-9);
+  const slab = p.Pstar * (h / A) ** p.n * conc;      // the paper's slab thickness would give
+  assert.ok(Math.abs(r - s0 * lambda / (lambda + dt * (1 + slab / s0))) > 1e-6 * Math.abs(r));
 });
 
 test('BBM: sub-steps resolve elastic waves in the smallest stiff element', () => {
@@ -120,7 +166,7 @@ test('BBM on the Arctic mesh: stable, damages, drifts, resists convergence, cons
   const grid = makeGrid(J('sic_19980315.json'));
   const mesh = generateMesh(buildDomain(grid), { h: 50e3 });
   const ice = initialIce(mesh, makeGrid(J('sic_20261101.json')), makeThickness(J('sit_20261101.json')));
-  const wind = { windSpeed: 10, windDir: 0, Ca: 1.2e-3, Cw: 5.5e-3 };
+  const wind = { windSpeed: 10, windDir: 0, Ca: 2.125e-3, Cw: 6.1625e-3, turn: 20 };   // the app's defaults
   const m = createModel(mesh, ice, mesh.inside, bbm, { params: p });
   const fd = createModel(mesh, ice, mesh.inside, byId('freedrift'));
   const v0 = m.stats().volume, a0 = m.stats().area;
@@ -128,13 +174,19 @@ test('BBM on the Arctic mesh: stable, damages, drifts, resists convergence, cons
   const s = m.stats(), F = m.fields(), { c, h } = m.state;
   assert.ok(Number.isFinite(s.vmax) && s.vmax < 1, `max speed ${s.vmax}`);
   assert.ok(Math.abs(s.volume + s.exported.volume - v0) < 1e-9 * v0, 'volume + exported is conserved');
-  // stress on or inside the envelope, damage in [0, 1)
-  const coh = cohesion(s.res), d = [];
-  for (let e = 0; e < c.length; e++) if (c[e] > 0) {
-    assert.ok(F.tau[e] <= coh - p.mu * F.sN[e] + 1e-6 * coh, `element ${e} outside the envelope`);
+  // damage in [0, 1); with damage over t_d the stress may lie outside the
+  // envelope for a few sub-steps, but most of it is on or inside, and the
+  // excess is bounded (about 1 cohesion at most here)
+  const coh = cohesion(s.res), d = [], excess = [];
+  for (let e = 0; e < c.length; e++) if (c[e] > 0.1) {
+    excess.push((F.tau[e] - (coh - p.mu * F.sN[e])) / coh);
     assert.ok(F.d[e] >= 0 && F.d[e] < 1);
     d.push(F.d[e]);
   }
+  excess.sort((a, b) => a - b);
+  assert.ok(excess[Math.floor(0.7 * excess.length)] <= 1e-6, '70% on or inside the envelope');
+  assert.ok(excess[Math.floor(0.99 * excess.length)] < 1.5, `99th percentile of the excess ${excess[Math.floor(0.99 * excess.length)]}`);
+  assert.ok(excess.at(-1) < 5, `largest excess ${excess.at(-1)} × cohesion`);
   d.sort((a, b) => a - b);
   assert.ok(d[d.length >> 1] > 0.1, `wind damages the ice (median damage ${d[d.length >> 1]})`);
   // the pack drifts, but resists convergence: less ice area lost and far less pile-up than free drift

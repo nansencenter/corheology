@@ -32,9 +32,15 @@ code, try a new sea-ice rheology, and propose it through a pull request.
      P* = 7 kPa, cohesion c_ref = 1.35 MPa), otherwise neXtSIM's defaults
      (Ólason et al., 2022, JAMES), with internal friction μ = 0.7. As in
      neXtSIM, cohesion scales as √(l_ref / R) with R = √(mean triangle area)
-     (6.75 km on the 10 km mesh). Without thermodynamics, the healing time is
-     a constant (15 days). Stiff rheologies are stepped with sub-steps short
-     enough for elastic waves to cross the smallest triangle.
+     (6.75 km on the 10 km mesh). As in the neXtSIM code, damage grows over
+     the time t_d an elastic shear wave takes to cross the triangle, so the
+     stress returns to the envelope over several sub-steps (option: at once,
+     as Ólason et al., 2026, describe); the ridging threshold uses the
+     effective thickness; ice in lower concentration heals more slowly; and
+     there is no stress where the concentration is 10% or less. Without
+     thermodynamics, the healing time is a constant (15 days). Stiff
+     rheologies are stepped with sub-steps short enough for elastic waves to
+     cross the smallest triangle.
 - **Domain.** Built from a satellite sea-ice concentration (SIC) map: water
   within 100 km of ice (SIC > 0) and north of 65°N, keeping the largest
   connected region. Where the domain meets land the boundary is **closed**:
@@ -152,6 +158,9 @@ Done:
 - Closer to the neXtSIM code, step 1: parameters, drag coefficients and air
   density of neXtSIM's operational 10 km configuration, ocean turning angle,
   and cohesion scaled with √(mean triangle area).
+- Closer to the neXtSIM code, step 2 (BBM): damage over t_d, ridging
+  threshold with the effective thickness, healing slowed by low
+  concentration, no stress at or below 10% concentration.
 
 Next: contributor tools.
 

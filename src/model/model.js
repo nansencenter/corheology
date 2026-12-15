@@ -92,7 +92,7 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
     const F = n => new Float64Array(n);
     return {
       exx: F(ne), eyy: F(ne), exy: F(ne), sxx: F(ne), syy: F(ne), sxy: F(ne), oldArea: F(ne),
-      hs: F(ne), alt: F(ne),
+      hs: F(ne), alt: F(ne), size: F(ne),
       fx: F(nn), fy: F(nn), mass: F(nn), iceArea: F(nn), cor: F(nn), ox: F(nn), oy: F(nn),
       gone: new Uint8Array(ne), used: new Int32Array(nn),
     };
@@ -129,24 +129,29 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
     const hs = buf.hs;                                // slab thickness, 0 in open water
     for (let e = 0; e < ne; e++) hs[e] = c[e] > 0 ? h[e] / c[e] : 0;
 
+    // sizes of each triangle, for the rheology: mean edge length (its Δx, as
+    // neXtSIM's M_delta_x, e.g. for the damage time scale) and smallest
+    // altitude (2 × area / longest edge: the distance a wave must cross, for
+    // the sub-step limit)
+    const { alt, size } = buf;
+    for (let e = 0; e < ne; e++) {
+      const a = tri[3 * e], b = tri[3 * e + 1], d = tri[3 * e + 2];
+      const l1 = Math.sqrt((x[b] - x[a]) ** 2 + (y[b] - y[a]) ** 2);
+      const l2 = Math.sqrt((x[d] - x[b]) ** 2 + (y[d] - y[b]) ** 2);
+      const l3 = Math.sqrt((x[a] - x[d]) ** 2 + (y[a] - y[d]) ** 2);
+      size[e] = (l1 + l2 + l3) / 3;
+      alt[e] = 2 * g.area[e] / Math.max(l1, l2, l3);
+    }
+
     // 2-3. sub-steps: stress, internal force, velocities
     const rh = s.rheology;
     if (rh.substeps) {
-      // smallest altitude of each triangle (2 × area / longest edge): the
-      // distance a wave must cross, for the rheology's stability limit
-      const alt = buf.alt;
-      for (let e = 0; e < ne; e++) {
-        const a = tri[3 * e], b = tri[3 * e + 1], d = tri[3 * e + 2];
-        const l2 = Math.max((x[b] - x[a]) ** 2 + (y[b] - y[a]) ** 2,
-          (x[d] - x[b]) ** 2 + (y[d] - y[b]) ** 2, (x[a] - x[d]) ** 2 + (y[a] - y[d]) ** 2);
-        alt[e] = 2 * g.area[e] / Math.sqrt(l2);
-      }
-      const n = rh.substeps({ dt, p: params, dx: hRes, res, ne, alt, c, h, state: s.rstate });
+      const n = rh.substeps({ dt, p: params, dx: hRes, res, ne, alt, size, c, h, state: s.rstate });
       substeps = Math.min(MAX_SUBSTEPS, Math.max(1, Math.ceil(n)));
     } else substeps = 1;
     const job = {
       K: 1, eSplit: Int32Array.of(0, ne), nSplit: Int32Array.of(0, nn),
-      tri, nx: g.nx, ny: g.ny, area: g.area, hs, c, h,
+      tri, nx: g.nx, ny: g.ny, area: g.area, size, hs, c, h,
       u, v, mass, iceArea, cor, fixed: s.fixed, fx, fy,
       exx: buf.exx, eyy: buf.eyy, exy: buf.exy, sxx: buf.sxx, syy: buf.syy, sxy: buf.sxy,
       state: s.rstate, params, forcing, dx: hRes, res, dt, nsub: substeps, rheologyId: rh.id,

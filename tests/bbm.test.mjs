@@ -152,7 +152,13 @@ test('BBM: the ridging threshold Pmax uses the effective thickness (as the neXtS
   assert.ok(Math.abs(r - s0 * lambda / (lambda + dt * (1 + slab / s0))) > 1e-6 * Math.abs(r));
 });
 
-test('BBM: sub-steps resolve elastic waves in the smallest stiff element', () => {
+test('BBM: a fixed number of sub-steps by default (as neXtSIM: 120)', () => {
+  const F = a => Float64Array.from(a), state = bbm.createState(1, p);
+  assert.equal(bbm.substeps({ dt: 900, p, ne: 1, alt: F([1e3]), c: F([1]), h: F([1]), hm: F([1]), state }), 120);
+});
+
+test('BBM, automatic sub-steps: elastic waves resolved in the smallest stiff element', () => {
+  const p = { ...paramValues(bbm), nsub: 0 };
   const F = a => Float64Array.from(a), state = bbm.createState(3, p);
   // three elements: 20 km, 5 km (but only 50% ice, so soft), 10 km altitude
   const n = bbm.substeps({ dt: 900, p, ne: 3, alt: F([20e3, 5e3, 10e3]), c: F([1, 0.5, 1]), h: F([1, 0.5, 1]),
@@ -162,7 +168,8 @@ test('BBM: sub-steps resolve elastic waves in the smallest stiff element', () =>
   assert.ok(900 / (n - 1) * cE / 10e3 > p.courant, 'no more sub-steps than needed');
 });
 
-test('BBM sub-steps: ice next to much lighter nodes needs more', () => {
+test('BBM, automatic sub-steps: ice next to much lighter nodes needs more', () => {
+  const p = { ...paramValues(bbm), nsub: 0 };
   const F = a => Float64Array.from(a), state = bbm.createState(1, p);
   const at = hm => bbm.substeps({ dt: 900, p, ne: 1, alt: F([10e3]), c: F([1]), h: F([2]), hm: F([hm]), state });
   assert.ok(at(0.5) > 1.9 * at(2), `${at(0.5)} vs ${at(2)}`);   // c_E ∝ √(h / h_m)

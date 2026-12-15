@@ -42,8 +42,9 @@ code, try a new sea-ice rheology, and propose it through a pull request.
      effective thickness; ice in lower concentration heals more slowly; and
      there is no stress where the concentration is 10% or less. Without
      thermodynamics, the healing time is a constant (15 days). Stiff
-     rheologies are stepped with sub-steps short enough for elastic waves to
-     cross the smallest triangle. Nodes move with the mean velocity over the
+     rheologies are stepped with sub-steps: for BBM 120 per time step, as in
+     neXtSIM, or (setting 0) automatically, short enough for elastic waves
+     to cross the smallest triangle. Nodes move with the mean velocity over the
      sub-steps, as in neXtSIM, and the deformation shown comes from that
      motion; the velocity after the last sub-step rings with elastic waves.
 - **Domain.** Built from a satellite sea-ice concentration (SIC) map: water
@@ -170,7 +171,8 @@ Done:
   mass, drag, internal force), open-water velocities smoothed from the ice,
   stress scaled with the area change.
 - Closer to the neXtSIM code, step 4: nodes move with the mean velocity over
-  the sub-steps; deformation is computed from it.
+  the sub-steps; deformation is computed from it. A fixed number of BBM
+  sub-steps (120, as in neXtSIM) by default.
 
 Next: contributor tools.
 

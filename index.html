@@ -103,6 +103,9 @@
       <p class="hint">Collapse, split, flip and trim act on a few triangles at a time; ice area and volume are moved to the new triangles exactly (polygon overlap). Land nodes never move.</p>
       <h2>Initial ice</h2>
       <p class="hint" id="init-source"></p>
+      <label for="sic-full">OSI SAF SIC that counts as full ice, % (0: no correction)</label>
+      <input id="sic-full" type="number" value="40" min="0" max="100" step="5">
+      <p class="hint">Satellite SIC underestimates thin and broken ice, and ice strength falls steeply with concentration. SIC s between 0 and this value is raised along a logarithm, 1 + 99 ln(1 + s) / ln(1 + value) %, and above it set to 100 %; open water stays open. With 40: 5 % → 49 %, 10 % → 65 %, 20 % → 82 %.</p>
       <label for="h-min">Minimum slab thickness where SIC &gt; 0, m</label>
       <input id="h-min" type="number" value="0.1" min="0" max="2" step="0.05">
     </section>

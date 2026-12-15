@@ -40,6 +40,11 @@ code, try a new sea-ice rheology, and propose it through a pull request.
   triangulation. Each boundary edge is closed (land) or open (water).
 - **Initial ice.** Concentration from OSI SAF (AMSR, 1 November 2026) and
   thickness from AWI CS2SMOS (1–7 November 2026), averaged onto each triangle.
+  Satellite SIC underestimates thin and broken ice, and ice strength falls
+  steeply with concentration, so SIC s below 40 % is raised along a logarithm,
+  1 + 99 ln(1 + s) / ln(41) % (10 % → 65 %), and SIC from 40 % up counts as
+  100 % (adjustable in the Mesh tab). Volume is concentration × CS2SMOS
+  thickness, so it grows with the concentration.
   The domain itself still comes from the 15 March 1998 SIC map.
 - **Forcing.** A spatially uniform, constant wind. You set its speed and direction
   in the control panel.

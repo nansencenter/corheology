@@ -112,7 +112,7 @@ function rebuildMesh() {
 function restart() {
   if (!mesh) return;
   stop();
-  const ice = initialIce(mesh, sic0, sit0, { hMin: num('h-min') });
+  const ice = initialIce(mesh, sic0, sit0, { hMin: num('h-min'), sicFull: num('sic-full') });
   const { x, y, bnd, tri, rings, h } = mesh;
   worker.postMessage({
     type: 'init', mesh: { x, y, bnd, tri, rings, h }, ice,
@@ -181,7 +181,7 @@ $('restart').addEventListener('click', restart);
 
 for (const id of ['min-sic', 'margin', 'min-lat']) $(id).addEventListener('change', rebuildDomain);
 for (const id of ['resolution', 'seed']) $(id).addEventListener('change', rebuildMesh);
-$('h-min').addEventListener('change', restart);
+for (const id of ['h-min', 'sic-full']) $(id).addEventListener('change', restart);
 for (const id of ['wind-speed', 'wind-dir', 'ca', 'cw', 'dt', 'steps-per-frame', 'max-pile', 'threads',
   'remesh-on', 'remesh-min', 'remesh-max', 'remesh-angle', 'remesh-every'])
   $(id).addEventListener('change', sendSettings);

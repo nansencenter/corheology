@@ -22,7 +22,8 @@ function one({ exx = 0, eyy = 0, exy = 0, s = [0, 0, 0], c = 1, h = 1, dt = 10, 
   state.d[0] = d0;
   const F = v => Float64Array.of(v);
   const ctx = { ne: 1, dt, dx, p: pp, state, h: F(h), c: F(c), area: F(1e8),
-    exx: F(exx), eyy: F(eyy), exy: F(exy), sxx: F(0), syy: F(0), sxy: F(0) };
+    exx: F(exx), eyy: F(eyy), exy: F(exy), sxx: F(0), syy: F(0), sxy: F(0), work: {} };
+  bbm.prepare(ctx);
   bbm.stress(ctx);
   return [ctx.sxx[0], ctx.syy[0], ctx.sxy[0], state.d[0]];
 }

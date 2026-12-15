@@ -95,8 +95,9 @@ test('sub-steps: stress is called N times with dt / N; free-drift result is unch
   const calls = [];
   const sub = { ...byId('freedrift'), id: 'sub', substeps: () => 10,
     stress(ctx) { calls.push(ctx.dt); ctx.sxx.fill(0); ctx.syy.fill(0); ctx.sxy.fill(0); } };
-  const a = createModel(mesh, ice, mesh.inside, byId('freedrift'));
-  const b = createModel(mesh, ice, mesh.inside, sub);
+  // no remeshing: the two meshes must keep the same nodes to be compared node by node
+  const a = createModel(mesh, ice, mesh.inside, byId('freedrift'), { remeshOn: false });
+  const b = createModel(mesh, ice, mesh.inside, sub, { remeshOn: false });
   for (let k = 0; k < 96; k++) { a.step(900, wind, {}); b.step(900, wind, {}); }
   assert.equal(calls.length, 960);
   assert.ok(calls.every(d => d === 90));

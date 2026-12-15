@@ -82,7 +82,8 @@ src/
   app/        user interface (main.js); the model runs in a Web Worker (worker.js)
   model/      initial ice on the mesh; one time step of the Lagrangian model
   geo/        projection, coastline, land mask
-  mesh/       initial mesh (generate.js), local remeshing (remesh.js)
+  mesh/       initial mesh (generate.js), local remeshing (remesh.js),
+              spatial numbering for speed (order.js)
   numerics/   discretisation on triangles, time stepping
   physics/    momentum equation, wind, water drag, Coriolis
   rheology/   one file per rheology, plus a registry (index.js)

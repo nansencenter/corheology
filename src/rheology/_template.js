@@ -39,6 +39,14 @@ export default {
   // ice up beyond the "largest slab thickness" setting.
   pileGuard: false,
 
+  // Optional. Called once per model step, before the sub-steps, with the same
+  // ctx as stress() (but ctx.dt is the full step). Use it to precompute terms
+  // that stay fixed during the sub-steps (they depend on h, c or area, which
+  // change only when nodes move). Store them in ctx.work: scratch memory the
+  // model keeps between steps but never remeshes; reallocate there when
+  // ctx.ne is larger than your arrays (they may be longer than ne).
+  prepare(ctx) {},
+
   // Per-element memory, e.g. stress for elastic rheologies or damage.
   createState(ne, p) {
     return { sxx: new Float64Array(ne), syy: new Float64Array(ne), sxy: new Float64Array(ne) };
@@ -49,7 +57,8 @@ export default {
   //   h               effective thickness = ice volume per unit area, m
   //   c               concentration, 0..1   (slab thickness is h / c)
   //   area            element area, m²
-  // and also: ne, dt (s, the sub-step), dx (nominal mesh resolution, m), p (parameter values by name), state (from createState).
+  // and also: ne, dt (s, the sub-step), dx (nominal mesh resolution, m), p (parameter values by name), state (from createState),
+  // work (filled by prepare).
   // Write the vertically averaged stress (Pa) into ctx.sxx, ctx.syy, ctx.sxy.
   // The model turns it into nodal forces as ∇·(σ h/c), h/c = slab thickness.
   // If the state has a damage array `d`, the Display tab can show it.

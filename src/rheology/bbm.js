@@ -101,47 +101,71 @@ export default {
     };
   },
 
+  // Once per model step: the terms that do not change between sub-steps.
+  // ctx.work is scratch memory kept by the model between steps (never
+  // remeshed); arrays there may be longer than ne.
+  prepare({ ne, h, c, p, work }) {
+    if (!work.conc || work.conc.length < ne) {
+      work.conc = new Float64Array(ne); work.Pmax = new Float64Array(ne);
+    }
+    const { conc, Pmax } = work;
+    for (let e = 0; e < ne; e++) {
+      const A = c[e];
+      if (A > 0) {
+        conc[e] = Math.exp(-p.C * (1 - A));                       // e^(−C(1−A))
+        Pmax[e] = p.Pstar * Math.pow(h[e] / A, p.n) * conc[e];    // h / A = slab thickness, h0 = 1 m
+      } else conc[e] = Pmax[e] = 0;                               // open water
+    }
+  },
+
   stress(ctx) {
-    const { ne, exx, eyy, exy, h, c, dt, dx, p, state } = ctx;
+    const { ne, exx, eyy, exy, dt, dx, p, state, work } = ctx;
     const { sxx, syy, sxy, d } = state;
-    const f = 1 / (1 - p.nu * p.nu);
+    const { conc, Pmax } = work;
+    const out1 = ctx.sxx, out2 = ctx.syy, out3 = ctx.sxy;
+    const nu = p.nu, mu = p.mu, Y = p.Y, lambda0 = p.lambda0, am1 = p.alpha - 1;
+    const pow4 = am1 === 4;                                 // α = 5: (·)^4 without Math.pow
+    const f = 1 / (1 - nu * nu);
     const scale = Math.sqrt(p.lref / dx);
     const coh = p.cref * scale, Nmax = p.Nref * scale;     // cohesion, compressive limit, Pa
     const healStep = dt / (p.heal * 86400);
-    const shear = 1 / (2 * (1 + p.nu) * PHYSICS.rhoIce);
+    const slow = !!p.slowDamage, shear = 1 / (2 * (1 + nu) * PHYSICS.rhoIce);
     for (let e = 0; e < ne; e++) {
-      const A = c[e];
-      if (!(A > 0)) {                                   // open water: no stress
+      const cf = conc[e];
+      if (cf === 0) {                                      // open water: no stress
         sxx[e] = syy[e] = sxy[e] = 0;
-        ctx.sxx[e] = ctx.syy[e] = ctx.sxy[e] = 0;
+        out1[e] = out2[e] = out3[e] = 0;
         continue;
       }
-      if (d[e] > 0) d[e] = Math.max(0, d[e] - healStep);  // healing
-      const conc = Math.exp(-p.C * (1 - A));
-      const E = p.Y * (1 - d[e]) * conc;
-      const lambda = p.lambda0 * Math.pow((1 - d[e]) * conc, p.alpha - 1);
-      const Pmax = p.Pstar * Math.pow(h[e] / A, p.n) * conc;   // h / A = slab thickness, h0 = 1 m
-      const sN = 0.5 * (sxx[e] + syy[e]);
-      const P = sN < -Pmax ? Pmax / sN : (sN < 0 ? -1 : 0);
+      let de = d[e];
+      if (de > 0) { de -= healStep; if (de < 0) de = 0; }   // healing
+      const q = (1 - de) * cf;                             // (1 − d) e^(−C(1−A))
+      const E = Y * q;
+      const lambda = lambda0 * (pow4 ? (q * q) * (q * q) : Math.pow(q, am1));
+      let s1 = sxx[e], s2 = syy[e], s3 = sxy[e];
+      const sN = 0.5 * (s1 + s2), pm = Pmax[e];
+      const P = sN < -pm ? pm / sN : (sN < 0 ? -1 : 0);
       const r = lambda / (lambda + dt * (1 + P));
       const k = dt * E * f;
-      sxx[e] = r * (k * (exx[e] + p.nu * eyy[e]) + sxx[e]);
-      syy[e] = r * (k * (p.nu * exx[e] + eyy[e]) + syy[e]);
-      sxy[e] = r * (k * (1 - p.nu) * exy[e] + sxy[e]);
+      const e1 = exx[e], e2 = eyy[e];
+      s1 = r * (k * (e1 + nu * e2) + s1);
+      s2 = r * (k * (nu * e1 + e2) + s2);
+      s3 = r * (k * (1 - nu) * exy[e] + s3);
 
       // damage: bring σ' back onto the envelope
-      const sN1 = 0.5 * (sxx[e] + syy[e]);
-      const tau = Math.sqrt(0.25 * (sxx[e] - syy[e]) ** 2 + sxy[e] ** 2);
+      const sN1 = 0.5 * (s1 + s2), half = 0.5 * (s1 - s2);
+      const tau = Math.sqrt(half * half + s3 * s3);
       let dcrit = 1;
       if (sN1 < -Nmax) dcrit = -Nmax / sN1;
-      if (tau > coh - p.mu * sN1) dcrit = Math.min(dcrit, coh / (tau + p.mu * sN1));
+      if (tau > coh - mu * sN1) dcrit = Math.min(dcrit, coh / (tau + mu * sN1));
       if (dcrit > 0 && dcrit < 1) {
-        const w = p.slowDamage ? Math.min(1, dt * Math.sqrt(E * shear) / dx) : 1;   // Δt / t_d
-        d[e] += (1 - dcrit) * (1 - d[e]) * w;
+        const w = slow ? Math.min(1, dt * Math.sqrt(E * shear) / dx) : 1;   // Δt / t_d
+        de += (1 - dcrit) * (1 - de) * w;
         const keep = 1 - (1 - dcrit) * w;
-        sxx[e] *= keep; syy[e] *= keep; sxy[e] *= keep;
+        s1 *= keep; s2 *= keep; s3 *= keep;
       }
-      ctx.sxx[e] = sxx[e]; ctx.syy[e] = syy[e]; ctx.sxy[e] = sxy[e];
+      d[e] = de; sxx[e] = s1; syy[e] = s2; sxy[e] = s3;
+      out1[e] = s1; out2[e] = s2; out3[e] = s3;
     }
   },
 };

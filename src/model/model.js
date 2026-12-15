@@ -32,6 +32,7 @@ import { geometry, strainRate, internalForce, lump } from '../numerics/fem.js';
 import { solveVelocity, coriolis, PHYSICS, H_FLOOR, C_FLOOR } from '../physics/momentum.js';
 import { CLOSED } from '../mesh/generate.js';
 import { remesh, needsRemesh, REMESH_DEFAULTS } from '../mesh/remesh.js';
+import { spatialOrder, applyOrder } from '../mesh/order.js';
 
 const MAX_SUBSTEPS = 5000;
 
@@ -47,11 +48,12 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
     exported: { area: 0, volume: 0 },
     remeshing: { passes: 0, collapses: 0, splits: 0, flips: 0, trims: 0 },
   };
+  s.rheology = rheology;
+  s.rstate = rheology.createState(ne, opts.params ?? {});
+  renumber();
   s.g = alloc(ne);
   s.buf = buffers(N, ne);
   geometry(s.x, s.y, s.tri, s.g);
-  s.rheology = rheology;
-  s.rstate = rheology.createState(ne, opts.params ?? {});
   let maxPile = opts.maxPile ?? 20;                   // m
   const hRes = opts.h ?? mesh.h ?? 50e3;              // mesh resolution, m
   const minArea = 0.01 * hRes * hRes * Math.sqrt(3) / 4;
@@ -61,6 +63,13 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
   // triangle may drift a few km past the open boundary before it is removed;
   // out there it only feels wind and water, like the ice it left.
   let exportEvery = opts.exportEvery ?? 4, exportIn = 0;
+
+  // Number nodes and triangles along a space-filling curve (mesh/order.js),
+  // so that the element loops read memory in order. Speed only.
+  function renumber() {
+    applyOrder(spatialOrder(s.x, s.y, s.tri), s.tri,
+      [s.x, s.y, s.u, s.v, s.fixed], [s.c, s.h, ...Object.values(s.rstate)]);
+  }
 
   function alloc(n) {
     return { area: new Float64Array(n), nx: new Float64Array(3 * n), ny: new Float64Array(3 * n) };
@@ -79,6 +88,7 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
   }
   const NODE_BUF = ['fx', 'fy', 'mass', 'iceArea', 'cor', 'ox', 'oy', 'used'];
   let substeps = 1;                                   // sub-steps used in the last step
+  const work = {};                                    // rheology scratch memory (see prepare)
 
   function step(dt, forcing, params) {
     const { x, y, u, v, tri, g, c, h, buf } = s;
@@ -111,9 +121,11 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
     } else substeps = 1;
     const dts = dt / substeps;
     const ctx = {
-      ne, dt: dts, dx: hRes, p: params, state: s.rstate, h, c, area: g.area,
+      ne, dt, dx: hRes, p: params, state: s.rstate, h, c, area: g.area, work,
       exx: buf.exx, eyy: buf.eyy, exy: buf.exy, sxx: buf.sxx, syy: buf.syy, sxy: buf.sxy,
     };
+    if (rh.prepare) rh.prepare(ctx);                  // per-step terms, fixed during sub-steps
+    ctx.dt = dts;
     const nodes = { u, v, mass, iceArea, fx, fy, cor, fixed: s.fixed };
     for (let k = 0; k < substeps; k++) {
       strainRate(u, v, tri, g, ctx.exx, ctx.eyy, ctx.exy);
@@ -183,6 +195,7 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
       else {
         Object.assign(s, { x: r.x, y: r.y, u: r.u, v: r.v, fixed: r.fixed, tri: r.tri, c: r.fields.c, h: r.fields.h });
         for (const k of Object.keys(s.rstate)) s.rstate[k] = r.fields[k];
+        renumber();
         s.g = alloc(r.tri.length / 3);
         s.buf = buffers(r.x.length, r.tri.length / 3);
         geometry(s.x, s.y, s.tri, s.g);

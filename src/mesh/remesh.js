@@ -46,13 +46,17 @@ export function needsRemesh(x, y, tri, fixed, h, o = REMESH_DEFAULTS) {
   return false;
 }
 
-// m: { x, y, u, v, fixed, tri, fields: { name: Float64Array per triangle } }
+// m: { x, y, u, v, [us, vs], fixed, tri, fields: { name: Float64Array per triangle } }
 // conserved: names of fields whose totals (value × area) must be conserved
 // Returns a new mesh of the same shape plus stats { collapses, splits, flips }.
 export function remesh(m, h, opts = {}, conserved = ['c', 'h']) {
   const o = { ...REMESH_DEFAULTS, ...opts };
   const lmin = o.minEdge * h, lmax = o.maxEdge * h, minArea = 1e-4 * h * h;
-  const X = Array.from(m.x), Y = Array.from(m.y), U = Array.from(m.u), V = Array.from(m.v);
+  const X = Array.from(m.x), Y = Array.from(m.y);
+  // node vectors carried along: velocity u, v, and the solver's own velocity
+  // us, vs if given (see model/model.js); new nodes get the mean of their edge
+  const nodeKeys = ['u', 'v', 'us', 'vs'].filter(k => m[k]);
+  const NV = nodeKeys.map(k => Array.from(m[k]));
   const F = Array.from(m.fixed);
   const names = Object.keys(m.fields);
   const cons = names.map(n => conserved.includes(n));
@@ -166,7 +170,7 @@ export function remesh(m, h, opts = {}, conserved = ['c', 'h']) {
     if (!shared.length) return false;
     const m = X.length;
     X.push((X[a] + X[b]) / 2); Y.push((Y[a] + Y[b]) / 2);
-    U.push((U[a] + U[b]) / 2); V.push((V[a] + V[b]) / 2);
+    for (const W of NV) W.push((W[a] + W[b]) / 2);
     F.push(shared.length === 1 && F[a] && F[b] ? 1 : 0);   // a new node on the coast stays fixed
     star.push(new Set());
     const nv = [];
@@ -175,7 +179,7 @@ export function remesh(m, h, opts = {}, conserved = ['c', 'h']) {
       const [p, q, r] = [v[i], v[(i + 1) % 3], v[(i + 2) % 3]];
       nv.push([p, m, r], [m, q, r]);
     }
-    if (!replace(shared, nv)) { X.pop(); Y.pop(); U.pop(); V.pop(); F.pop(); star.pop(); return false; }
+    if (!replace(shared, nv)) { X.pop(); Y.pop(); for (const W of NV) W.pop(); F.pop(); star.pop(); return false; }
     stats.splits++;
     return true;
   }
@@ -297,12 +301,14 @@ export function remesh(m, h, opts = {}, conserved = ['c', 'h']) {
   for (let i = 0; i < X.length; i++) if (degree(i)) map[i] = nn++;
   const alive = T.filter(t => t.alive);
   const out = {
-    x: new Float64Array(nn), y: new Float64Array(nn), u: new Float64Array(nn), v: new Float64Array(nn),
+    x: new Float64Array(nn), y: new Float64Array(nn),
     fixed: new Uint8Array(nn), tri: new Uint32Array(3 * alive.length), fields: {}, stats,
   };
+  for (const k of nodeKeys) out[k] = new Float64Array(nn);
   for (let i = 0; i < X.length; i++) if (map[i] >= 0) {
     const j = map[i];
-    out.x[j] = X[i]; out.y[j] = Y[i]; out.u[j] = U[i]; out.v[j] = V[i]; out.fixed[j] = F[i];
+    out.x[j] = X[i]; out.y[j] = Y[i]; out.fixed[j] = F[i];
+    nodeKeys.forEach((k, q) => { out[k][j] = NV[q][i]; });
   }
   alive.forEach((t, e) => { for (let k = 0; k < 3; k++) out.tri[3 * e + k] = map[t.v[k]]; });
   names.forEach((n, k) => {

@@ -158,3 +158,23 @@ test('stress scales with the area ratio, like c and h (as in the neXtSIM code)',
   }
   assert.ok(n > 100, 'triangles changed area');
 });
+
+test('nodes move with the mean velocity of the sub-steps; the solver keeps its last one', () => {
+  const calls = [];
+  // a rheology without stress, 4 sub-steps: drag spins the ice up from rest,
+  // so the mean of the sub-step velocities is below the last one
+  const sub = { ...byId('freedrift'), id: 'sub4', pileGuard: false, substeps: () => 4,
+    stress(ctx) { calls.push(1); ctx.sxx.fill(0); ctx.syy.fill(0); ctx.sxy.fill(0); } };
+  const m = createModel(mesh, ice, mesh.inside, sub, { remeshOn: false, exportEvery: 1e9 });
+  const x0 = Float64Array.from(m.state.x), y0 = Float64Array.from(m.state.y);
+  m.step(900, wind, {});
+  const { x, y, u, v, us, vs, fixed } = m.state;
+  let n = 0, sm = 0, sl = 0;
+  for (let i = 0; i < x.length; i++) {
+    assert.ok(Math.abs(x[i] - x0[i] - 900 * u[i]) < 1e-6 && Math.abs(y[i] - y0[i] - 900 * v[i]) < 1e-6, `node ${i} moved by u × dt`);
+    if (fixed[i] || !(Math.hypot(us[i], vs[i]) > 1e-3)) continue;
+    n++; sm += Math.hypot(u[i], v[i]); sl += Math.hypot(us[i], vs[i]);
+  }
+  assert.equal(calls.length, 4);
+  assert.ok(n > 100 && sm < 0.95 * sl, `mean speed ${sm / n} vs last sub-step ${sl / n} m/s`);
+});

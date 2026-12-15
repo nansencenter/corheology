@@ -43,7 +43,9 @@ code, try a new sea-ice rheology, and propose it through a pull request.
      there is no stress where the concentration is 10% or less. Without
      thermodynamics, the healing time is a constant (15 days). Stiff
      rheologies are stepped with sub-steps short enough for elastic waves to
-     cross the smallest triangle.
+     cross the smallest triangle. Nodes move with the mean velocity over the
+     sub-steps, as in neXtSIM, and the deformation shown comes from that
+     motion; the velocity after the last sub-step rings with elastic waves.
 - **Domain.** Built from a satellite sea-ice concentration (SIC) map: water
   within 100 km of ice (SIC > 0) and north of 65°N, keeping the largest
   connected region. Where the domain meets land the boundary is **closed**:
@@ -167,6 +169,8 @@ Done:
 - Closer to the neXtSIM code, step 3: momentum equation in slab form (node
   mass, drag, internal force), open-water velocities smoothed from the ice,
   stress scaled with the area change.
+- Closer to the neXtSIM code, step 4: nodes move with the mean velocity over
+  the sub-steps; deformation is computed from it.
 
 Next: contributor tools.
 

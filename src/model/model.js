@@ -7,7 +7,11 @@
 //   h / c   slab thickness: thickness of the ice itself, m; the node mass is
 //           the slab mass ρ h/c per unit area, as in neXtSIM (see
 //           physics/momentum.js)
-//   u, v    velocity of the nodes, m/s
+//   u, v    velocity of the nodes, m/s: the mean over the sub-steps of the
+//           last step, which moved them (and gives the deformation shown)
+//   us, vs  the solver's velocity after the last sub-step, where the next
+//           step's sub-steps start; it rings with elastic waves, the mean
+//           mostly does not
 //
 // One time step dt:
 //   1. geometry of the current mesh (areas, shape-function gradients), node
@@ -17,8 +21,11 @@
 //      rheologies such as BBM ask for many):
 //        strain rate -> rheology -> stress -> nodal internal force (numerics + rheology)
 //        node velocities from the momentum equation, ice nodes only (physics)
-//      then open-water nodes get velocities smoothed out from the ice
-//   4. nodes move by velocity × dt; closed-boundary (land) nodes stay fixed
+//      the mean velocity over the sub-steps is kept; then open-water nodes
+//      get velocities smoothed out from the ice
+//   4. nodes move by mean velocity × dt (the sum of the sub-step moves, as
+//      neXtSIM, but with the mesh geometry updated once per step);
+//      closed-boundary (land) nodes stay fixed
 //   5. ice area and volume are conserved per element: c, h scale with 1/area,
 //      c is capped at 1 (extra volume piles up as thicker ice); the stress
 //      (rheology state sxx, syy, sxy) scales the same way, as in the neXtSIM
@@ -53,7 +60,7 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
   const N = mesh.x.length, ne = mesh.tri.length / 3;
   const s = {
     x: Float64Array.from(mesh.x), y: Float64Array.from(mesh.y),
-    u: new Float64Array(N), v: new Float64Array(N),
+    u: new Float64Array(N), v: new Float64Array(N), us: new Float64Array(N), vs: new Float64Array(N),
     fixed: Uint8Array.from(mesh.bnd, b => (b === CLOSED ? 1 : 0)),
     tri: Uint32Array.from(mesh.tri),
     c: Float64Array.from(ice.c), h: Float64Array.from(ice.h),
@@ -86,7 +93,7 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
   // so that the element loops read memory in order. Speed only.
   function renumber() {
     applyOrder(spatialOrder(s.x, s.y, s.tri), s.tri,
-      [s.x, s.y, s.u, s.v, s.fixed], [s.c, s.h, ...Object.values(s.rstate)]);
+      [s.x, s.y, s.u, s.v, s.us, s.vs, s.fixed], [s.c, s.h, ...Object.values(s.rstate)]);
   }
 
   function alloc(n) {
@@ -116,7 +123,7 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
   // Move the arrays the threads use into shared memory. Only arrays that are
   // not shared yet are copied: after remeshing, or at the first threaded step.
   function share(to = shared) {
-    for (const k of ['u', 'v', 'fixed', 'tri', 'c', 'h']) s[k] = to(s[k]);
+    for (const k of ['u', 'v', 'us', 'vs', 'fixed', 'tri', 'c', 'h']) s[k] = to(s[k]);
     for (const k of ['area', 'nx', 'ny']) s.g[k] = to(s.g[k]);
     for (const k of Object.keys(s.buf)) s.buf[k] = to(s.buf[k]);
     for (const k of Object.keys(s.rstate)) s.rstate[k] = to(s.rstate[k]);
@@ -124,7 +131,7 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
 
   function step(dt, forcing, params) {
     if (pool && !pool.broken) share();
-    const { x, y, u, v, tri, g, c, h, buf } = s;
+    const { x, y, u, v, us, vs, tri, g, c, h, buf } = s;
     const nn = x.length, ne = tri.length / 3;
     const { fx, fy, mass, rarea, cor, ox, oy, oldArea, gone, hm } = buf;
 
@@ -139,7 +146,7 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
     }
     for (let i = 0; i < nn; i++) {
       mass[i] /= rarea[i]; rarea[i] = 3 / rarea[i];
-      if (mass[i] === 0) { u[i] = 0; v[i] = 0; }      // open water: filled in after the sub-steps
+      if (mass[i] === 0) { us[i] = 0; vs[i] = 0; }    // open water: filled in after the sub-steps
     }
     coriolis(x, y, cor);
     // per triangle, the lightest of its nodes as a slab thickness (mass / ρ,
@@ -171,10 +178,11 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
     const job = {
       K: 1, eSplit: Int32Array.of(0, ne), nSplit: Int32Array.of(0, nn),
       tri, nx: g.nx, ny: g.ny, area: g.area, size, c, h,
-      u, v, mass, rarea, cor, fixed: s.fixed, fx, fy,
+      u: us, v: vs, um: u, vm: v, mass, rarea, cor, fixed: s.fixed, fx, fy,
       exx: buf.exx, eyy: buf.eyy, exy: buf.exy, sxx: buf.sxx, syy: buf.syy, sxy: buf.sxy,
       state: s.rstate, params, forcing, dx: hRes, res, dt, nsub: substeps, rheologyId: rh.id,
     };
+    u.fill(0); v.fill(0);                             // the sub-steps add up their velocities here
     threads = 1;
     if (pool && !pool.broken && ne * substeps >= PARALLEL_WORK && RHEOLOGIES.find(r => r.id === rh.id) === rh) {
       try {
@@ -188,7 +196,9 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
       threads = pool.K;
     } else runSubsteps(job, 0, rh, work);
     if (nbTri !== tri) { nb = nodeNeighbours(tri, nn); nbTri = tri; }
+    for (let i = 0; i < nn; i++) { u[i] /= substeps; v[i] /= substeps; }
     fillOpenWater(u, v, mass, s.fixed, nb, OPEN_WATER_PASSES, buf.tmp);
+    for (let i = 0; i < nn; i++) if (mass[i] === 0) { us[i] = u[i]; vs[i] = v[i]; }
 
     // 4. move nodes, stopping those that would invert a triangle or (free
     //    drift) pile its ice up beyond maxPile
@@ -208,7 +218,7 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
         }
         for (let k = 0; k < 3; k++) {
           const i = tri[3 * e + k];
-          if (x[i] !== ox[i] || y[i] !== oy[i]) { x[i] = ox[i]; y[i] = oy[i]; u[i] = 0; v[i] = 0; bad++; }
+          if (x[i] !== ox[i] || y[i] !== oy[i]) { x[i] = ox[i]; y[i] = oy[i]; u[i] = v[i] = us[i] = vs[i] = 0; bad++; }
         }
       }
       if (!bad) break;
@@ -245,7 +255,7 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
 
     // 7. remeshing
     if (remeshOn && --quietSteps < 0 && (quietSteps = remeshOpts.every - 1, true) && needsRemesh(s.x, s.y, s.tri, s.fixed, hRes, remeshOpts)) {
-      const r = remesh({ x: s.x, y: s.y, u: s.u, v: s.v, fixed: s.fixed, tri: s.tri,
+      const r = remesh({ x: s.x, y: s.y, u: s.u, v: s.v, us: s.us, vs: s.vs, fixed: s.fixed, tri: s.tri,
         fields: { c: s.c, h: s.h, ...s.rstate } }, hRes, remeshOpts);
       const { collapses, splits, flips, trims } = r.stats;
       s.remeshing.passes++;
@@ -253,7 +263,7 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
       s.remeshing.flips += flips; s.remeshing.trims += trims;
       if (collapses + splits + flips + trims === 0) quietSteps = 4 * remeshOpts.every; // nothing fixable now
       else {
-        Object.assign(s, { x: r.x, y: r.y, u: r.u, v: r.v, fixed: r.fixed, tri: r.tri, c: r.fields.c, h: r.fields.h });
+        Object.assign(s, { x: r.x, y: r.y, u: r.u, v: r.v, us: r.us, vs: r.vs, fixed: r.fixed, tri: r.tri, c: r.fields.c, h: r.fields.h });
         for (const k of Object.keys(s.rstate)) s.rstate[k] = r.fields[k];
         renumber();
         s.g = alloc(r.tri.length / 3);
@@ -299,7 +309,7 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
     let n = 0;
     for (let i = 0; i < nn; i++) if (used[i] === 0) used[i] = n++;
     for (let q = 0; q < 3 * k; q++) tri[q] = used[tri[q]];
-    const nArrays = [s.x, s.y, s.u, s.v, s.fixed];
+    const nArrays = [s.x, s.y, s.u, s.v, s.us, s.vs, s.fixed];
     for (let i = 0; i < nn; i++) {
       const j = used[i];
       if (j >= 0 && j !== i) for (const arr of nArrays) arr[j] = arr[i];
@@ -308,7 +318,7 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
     s.c = s.c.subarray(0, k); s.h = s.h.subarray(0, k);
     for (const key of Object.keys(s.rstate)) s.rstate[key] = s.rstate[key].subarray(0, k);
     s.tri = tri.subarray(0, 3 * k);
-    for (const key of ['x', 'y', 'u', 'v', 'fixed']) s[key] = s[key].subarray(0, n);
+    for (const key of ['x', 'y', 'u', 'v', 'us', 'vs', 'fixed']) s[key] = s[key].subarray(0, n);
     s.g = { area: g.area.subarray(0, k), nx: g.nx.subarray(0, 3 * k), ny: g.ny.subarray(0, 3 * k) };
     for (const key of Object.keys(buf))
       buf[key] = buf[key].subarray(0, NODE_BUF.includes(key) ? n : k);
@@ -325,7 +335,8 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
   //   sN     normal stress (σ11 + σ22)/2, Pa (negative = compression)
   //   tau    shear stress √(¼(σ11 − σ22)² + σ12²), Pa
   //   d      damage (if the rheology has it)
-  // Strain rates come from the current velocities; stress is the rheology's
+  // Strain rates come from the mean velocities of the last step (the motion
+  // of the nodes), not from the ringing last sub-step; stress is the rheology's
   // last output.
   function fields() {
     const { u, v, tri, g, buf } = s, ne = tri.length / 3;

@@ -4,7 +4,8 @@
 //   for each sub-step:
 //     strain rate -> rheology stress -> nodal internal force   (my triangles)
 //     [wait for all threads]
-//     sum the threads' forces, solve node velocities           (my nodes)
+//     sum the threads' forces, solve node velocities,
+//     add them to the step's velocity sum                      (my nodes)
 //     [wait for all threads]
 //
 // Each thread owns a contiguous range of triangles and a contiguous range of
@@ -26,6 +27,8 @@
 //   tri, nx, ny, area  mesh (see numerics/fem.js), size mean edge length per
 //                      triangle
 //   c, h               concentration, effective thickness
+//   um, vm             per node: sum of the sub-step velocities (zeroed by
+//                      the caller; it divides by nsub)
 //   u, v, mass, rarea, cor, fixed, fx, fy     per node (see physics/momentum.js)
 //   exx, eyy, exy, sxx, syy, sxy               per triangle work arrays
 //   state              the rheology's per-triangle memory
@@ -113,7 +116,7 @@ export function runSubsteps(job, id, rh, work) {
   }
   const nodes = { u: N(u), v: N(v), mass: N(job.mass), rarea: N(job.rarea),
     fx: N(job.fx), fy: N(job.fy), cor: N(job.cor), fixed: N(job.fixed) };
-  const part = job.part, Fx = job.fx, Fy = job.fy;
+  const part = job.part, Fx = job.fx, Fy = job.fy, um = job.um, vm = job.vm;
 
   for (let s = 0; s < nsub; s++) {
     strainRate(u, v, myTri, g, ctx.exx, ctx.eyy, ctx.exy);
@@ -129,6 +132,7 @@ export function runSubsteps(job, id, rh, work) {
       }
     }
     solveVelocity(nodes, forcing, dts);
+    for (let i = n0; i < n1; i++) { um[i] += u[i]; vm[i] += v[i]; }
     if (K > 1) barrier(job.ctl, K);
   }
 }

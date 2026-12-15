@@ -10,6 +10,9 @@
 //     service worker and reloads the page once, so that the page is served
 //     through it;
 //   - running as the service worker: copies each response, adding the headers.
+//     It also asks the server whether cached files are still current
+//     (cache: 'no-cache', answered with a short "not modified" when they are),
+//     so that after an update the page and its modules never mix versions.
 // If isolation still fails (old browser, private mode), the page runs normally
 // and the model uses one thread. The approach follows coi-serviceworker
 // (Guido Zuidhof, MIT licence).
@@ -21,7 +24,9 @@ if (typeof window === 'undefined') {
   self.addEventListener('fetch', e => {
     const r = e.request;
     if (r.cache === 'only-if-cached' && r.mode !== 'same-origin') return;
-    e.respondWith(fetch(r).then(res => {
+    const fresh = r.mode === 'navigate' || new URL(r.url).origin !== self.location.origin
+      ? r : new Request(r, { cache: 'no-cache' });
+    e.respondWith(fetch(fresh).then(res => {
       if (res.status === 0) return res;           // opaque: cannot be changed
       const headers = new Headers(res.headers);
       headers.set('Cross-Origin-Embedder-Policy', 'require-corp');

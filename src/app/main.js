@@ -121,13 +121,25 @@ function restart() {
   sendSettings();
 }
 
+// --- threads (model/pool.js): need a cross-origin isolated page (coi-sw.js) ---
+{
+  const cores = navigator.hardwareConcurrency || 4;
+  $('threads').max = cores;
+  if (num('threads') > cores) $('threads').value = cores;
+  $('threads-note').textContent = crossOriginIsolated
+    ? `The elastic sub-steps (BBM) are shared between this many threads; this computer has ${cores} cores. `
+      + 'Results differ from one thread only by rounding. Small meshes use one thread.'
+    : 'This page is not cross-origin isolated, so the browser does not allow threads to share memory: '
+      + 'the model runs on one thread. Reloading the page usually fixes it.';
+}
+
 // --- run controls (the model itself runs in the worker) ---------------------------
 function sendSettings() {
   worker.postMessage({
     type: 'settings',
     forcing: { windSpeed: num('wind-speed'), windDir: num('wind-dir'), Ca: num('ca'), Cw: num('cw') },
     params: paramValues(rheology, rheologyValues),
-    dt: num('dt'), stepsPerFrame: num('steps-per-frame'), maxPile: num('max-pile'),
+    dt: num('dt'), stepsPerFrame: num('steps-per-frame'), maxPile: num('max-pile'), threads: num('threads'),
     remeshOn: $('remesh-on').checked,
     remesh: { minEdge: num('remesh-min') / 100, maxEdge: num('remesh-max') / 100,
       minAngle: num('remesh-angle'), every: num('remesh-every') },
@@ -157,7 +169,7 @@ function show(state, s) {
     ['Largest effective thickness', fmt(s.hmax, 'm', 1)],
     ['Drift speed mean / max', `${fmt(s.vmean, '', 2)} / ${fmt(s.vmax, 'm/s', 2)}`],
     ['Nodes / triangles', `${fmt(s.nodes)} / ${fmt(s.triangles)}`],
-    ...(s.substeps > 1 ? [['Sub-steps per time step', fmt(s.substeps)]] : []),
+    ...(s.substeps > 1 ? [['Sub-steps per time step / threads', `${fmt(s.substeps)} / ${fmt(s.threads)}`]] : []),
     ['Remeshing: collapses', fmt(s.remeshing.collapses)],
     ['splits / flips / trims', `${fmt(s.remeshing.splits)} / ${fmt(s.remeshing.flips)} / ${fmt(s.remeshing.trims)}`],
   ]);
@@ -170,7 +182,7 @@ $('restart').addEventListener('click', restart);
 for (const id of ['min-sic', 'margin', 'min-lat']) $(id).addEventListener('change', rebuildDomain);
 for (const id of ['resolution', 'seed']) $(id).addEventListener('change', rebuildMesh);
 $('h-min').addEventListener('change', restart);
-for (const id of ['wind-speed', 'wind-dir', 'ca', 'cw', 'dt', 'steps-per-frame', 'max-pile',
+for (const id of ['wind-speed', 'wind-dir', 'ca', 'cw', 'dt', 'steps-per-frame', 'max-pile', 'threads',
   'remesh-on', 'remesh-min', 'remesh-max', 'remesh-angle', 'remesh-every'])
   $(id).addEventListener('change', sendSettings);
 

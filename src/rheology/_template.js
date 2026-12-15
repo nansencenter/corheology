@@ -7,6 +7,14 @@
 // physics modules do that.
 //
 // All per-element arrays are typed arrays of length ne (number of triangles).
+//
+// Threads: the model may call prepare() and stress() in several threads at
+// once, each with its own contiguous range of triangles: ctx.ne is then the
+// size of the range, and the arrays in ctx (state included) are views of it.
+// So compute each triangle from its own values only, and keep memory only in
+// the state or in ctx.work (each thread has its own work), not in variables
+// of the module. Only rheologies listed in index.js run on threads (the
+// helper threads find them by id); others run on one thread.
 // Elements are removed during a run (ice leaving through an open boundary) and
 // replaced by remeshing; the model compacts and remaps every array in the
 // object returned by createState, so keep all per-element memory there, one

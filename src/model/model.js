@@ -28,13 +28,19 @@
 // in a triangle thicker than `maxPile`. For all rheologies it stops nodes that
 // would turn a triangle inside out. A real rheology (BBM) resists pile-up itself.
 
-import { geometry, strainRate, internalForce, lump } from '../numerics/fem.js';
-import { solveVelocity, coriolis, PHYSICS, H_FLOOR, C_FLOOR } from '../physics/momentum.js';
+import { geometry, strainRate, lump } from '../numerics/fem.js';
+import { coriolis, PHYSICS, H_FLOOR, C_FLOOR } from '../physics/momentum.js';
 import { CLOSED } from '../mesh/generate.js';
 import { remesh, needsRemesh, REMESH_DEFAULTS } from '../mesh/remesh.js';
 import { spatialOrder, applyOrder } from '../mesh/order.js';
+import { runSubsteps } from './substep.js';
+import { shared } from './pool.js';
+import { RHEOLOGIES } from '../rheology/index.js';
 
 const MAX_SUBSTEPS = 5000;
+// Threads are used only when a step has at least this much work (triangles ×
+// sub-steps): below it, starting the threads costs more than it saves.
+const PARALLEL_WORK = 2e5;
 
 export function createModel(mesh, ice, inside, rheology, opts = {}) {
   const N = mesh.x.length, ne = mesh.tri.length / 3;
@@ -89,8 +95,22 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
   const NODE_BUF = ['fx', 'fy', 'mass', 'iceArea', 'cor', 'ox', 'oy', 'used'];
   let substeps = 1;                                   // sub-steps used in the last step
   const work = {};                                    // rheology scratch memory (see prepare)
+  let pool = null, threads = 1;                       // thread pool (pool.js), threads used last step
+
+  // Use a thread pool (pool.js) for the sub-steps, or none (null).
+  function setPool(p) { pool = p; }
+
+  // Move the arrays the threads use into shared memory. Only arrays that are
+  // not shared yet are copied: after remeshing, or at the first threaded step.
+  function share(to = shared) {
+    for (const k of ['u', 'v', 'fixed', 'tri', 'c', 'h']) s[k] = to(s[k]);
+    for (const k of ['area', 'nx', 'ny']) s.g[k] = to(s.g[k]);
+    for (const k of Object.keys(s.buf)) s.buf[k] = to(s.buf[k]);
+    for (const k of Object.keys(s.rstate)) s.rstate[k] = to(s.rstate[k]);
+  }
 
   function step(dt, forcing, params) {
+    if (pool && !pool.broken) share();
     const { x, y, u, v, tri, g, c, h, buf } = s;
     const nn = x.length, ne = tri.length / 3;
     const { fx, fy, mass, iceArea, cor, ox, oy, oldArea, gone } = buf;
@@ -119,21 +139,25 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
       const n = rh.substeps({ dt, p: params, dx: hRes, ne, alt, c, h, state: s.rstate });
       substeps = Math.min(MAX_SUBSTEPS, Math.max(1, Math.ceil(n)));
     } else substeps = 1;
-    const dts = dt / substeps;
-    const ctx = {
-      ne, dt, dx: hRes, p: params, state: s.rstate, h, c, area: g.area, work,
+    const job = {
+      K: 1, eSplit: Int32Array.of(0, ne), nSplit: Int32Array.of(0, nn),
+      tri, nx: g.nx, ny: g.ny, area: g.area, hs, c, h,
+      u, v, mass, iceArea, cor, fixed: s.fixed, fx, fy,
       exx: buf.exx, eyy: buf.eyy, exy: buf.exy, sxx: buf.sxx, syy: buf.syy, sxy: buf.sxy,
+      state: s.rstate, params, forcing, dx: hRes, dt, nsub: substeps, rheologyId: rh.id,
     };
-    if (rh.prepare) rh.prepare(ctx);                  // per-step terms, fixed during sub-steps
-    ctx.dt = dts;
-    const nodes = { u, v, mass, iceArea, fx, fy, cor, fixed: s.fixed };
-    for (let k = 0; k < substeps; k++) {
-      strainRate(u, v, tri, g, ctx.exx, ctx.eyy, ctx.exy);
-      rh.stress(ctx);
-      fx.fill(0); fy.fill(0);
-      internalForce(tri, g, hs, ctx.sxx, ctx.syy, ctx.sxy, fx, fy);
-      solveVelocity(nodes, forcing, dts);
-    }
+    threads = 1;
+    if (pool && !pool.broken && ne * substeps >= PARALLEL_WORK && RHEOLOGIES.find(r => r.id === rh.id) === rh) {
+      try {
+        pool.run(job, rh, work);
+      } catch (err) {
+        // the pool is closed; a helper may still be finishing a write, so
+        // carry on with private copies of the arrays
+        share(a => a.slice());
+        throw err;
+      }
+      threads = pool.K;
+    } else runSubsteps(job, 0, rh, work);
 
     // 4. move nodes, stopping those that would invert a triangle or (free
     //    drift) pile its ice up beyond maxPile
@@ -295,9 +319,9 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
     }
     return {
       time: s.time, area, volume, hmax, vmax, vmean: vsum / u.length, exported: s.exported,
-      nodes: s.x.length, triangles: s.tri.length / 3, substeps, remeshing: { ...s.remeshing },
+      nodes: s.x.length, triangles: s.tri.length / 3, substeps, threads, remeshing: { ...s.remeshing },
     };
   }
 
-  return { state: s, step, stats, fields, setRheology, setOptions };
+  return { state: s, step, stats, fields, setRheology, setOptions, setPool };
 }

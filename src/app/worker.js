@@ -3,7 +3,7 @@
 //
 // Messages in (from main.js):
 //   { type: 'init', mesh, ice, rheologyId, params }   build a new model
-//   { type: 'settings', forcing, params, dt, stepsPerFrame, maxPile, remeshOn, remesh }
+//   { type: 'settings', forcing, params, dt, stepsPerFrame, maxPile, remeshOn, remesh, threads }
 //                                                      update, also while running
 //   { type: 'run' } / { type: 'stop' }
 //   { type: 'drawn' }   main has drawn the last snapshot; send the next when ready
@@ -14,8 +14,24 @@
 import { createModel } from '../model/model.js';
 import { makeInsideTest } from '../mesh/generate.js';
 import { byId } from '../rheology/index.js';
+import { createPool } from '../model/pool.js';
 
 let model, settings, running = false, waitingForDraw = false, pending = false;
+
+// Thread pool for the sub-steps, kept across models; rebuilt when the
+// number of threads changes. Without shared memory createPool gives null.
+let pool = null, poolWanted = 1;
+async function setThreads(n) {
+  n = Math.max(1, Math.floor(n || 1));
+  if (n === poolWanted) return;
+  poolWanted = n;
+  pool?.close(); pool = null;
+  model?.setPool(null);
+  const p = n > 1 ? await createPool(n) : null;
+  if (poolWanted !== n) { p?.close(); return; }      // changed again meanwhile
+  pool = p;
+  model?.setPool(pool);
+}
 
 function snapshot() {
   const s = model.state;
@@ -54,11 +70,14 @@ onmessage = ({ data: m }) => {
     const mesh = { ...m.mesh, inside: makeInsideTest(m.mesh.rings, m.mesh.h / 4) };
     model = createModel(mesh, m.ice, mesh.inside, byId(m.rheologyId), { params: m.params, h: mesh.h });
     if (settings) model.setOptions(settings);
+    if (pool && !pool.broken) model.setPool(pool);
     waitingForDraw = false;
     snapshot();
   } else if (m.type === 'settings') {
     settings = m;
     model?.setOptions(m);
+    if (pool?.broken) poolWanted = 0;                 // a thread failed: start a new pool
+    setThreads(m.threads);
   } else if (m.type === 'run') {
     if (running || !model) return;
     running = true;

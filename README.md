@@ -54,6 +54,15 @@ code, try a new sea-ice rheology, and propose it through a pull request.
   slivers on the mesh outline are trimmed. Ice is moved to the new triangles by
   exact polygon overlap, so ice area and volume are conserved to rounding error.
   Land nodes never move.
+- **Threads.** The sub-steps (strain rate, stress, forces, velocities) can
+  be shared between threads, each taking a compact patch of the mesh; set the
+  number in the Numerics tab (default 2). At 10 km, BBM runs 1.85× faster on
+  2 threads and 3.2× on 4 than on one. Threads need shared memory, which
+  browsers allow only on cross-origin isolated pages; `coi-sw.js`, a small
+  service worker, makes the page isolated on static hosting (the page reloads
+  once on the first visit). Otherwise the model runs on one thread. Results
+  differ from one thread only by rounding; for a given number of threads they
+  are reproducible.
 - **Not yet included.** Thermodynamics, ocean currents and realistic atmospheric
   forcing will come later.
 
@@ -77,10 +86,13 @@ The code is split into blocks that can be changed independently:
 
 ```
 index.html      page: Arctic map on the left, control panel on the right
+coi-sw.js       service worker for cross-origin isolation (threads)
 style.css
 src/
   app/        user interface (main.js); the model runs in a Web Worker (worker.js)
   model/      initial ice on the mesh; one time step of the Lagrangian model
+              (model.js), the sub-step loop (substep.js), threads (pool.js,
+              helper.js)
   geo/        projection, coastline, land mask
   mesh/       initial mesh (generate.js), local remeshing (remesh.js),
               spatial numbering for speed (order.js)
@@ -121,9 +133,10 @@ Done:
 - Stage 5b: BBM elastic and viscous stress with resistance to ridging (no
   damage yet). Display of divergence and shear strain rates, normal stress σN
   and shear stress τ.
-
 - Stage 5c: BBM damage on the Mohr–Coulomb envelope (with a cap at high
   compression), healing, and a damage map in the Display tab.
+- Speed: per-step terms of BBM computed once per step, spatial numbering of
+  the mesh, and threads for the sub-steps.
 
 Next: contributor tools.
 
@@ -164,7 +177,10 @@ Add a new rheology as one file in `src/rheology/`, starting from
 a pull request. A rheology turns strain rate (and its own memory, such as
 damage) into stress; it does not need to know about the mesh or the
 boundaries. A stiff rheology can ask for sub-steps (see `substeps` in the
-template). Run `node --test tests/` before submitting.
+template). The model may run a rheology on several threads at once, each on
+its own range of triangles, so treat each triangle on its own and keep all
+memory in the state or `ctx.work`. Rheologies listed in `index.js` can use
+threads; others run on one thread. Run `node --test tests/` before submitting.
 
 ## License
 

@@ -119,3 +119,42 @@ test('the pile-up guard applies only to rheologies that ask for it', () => {
   const slab = st => { let mx = 0; const { c, h } = st; for (let e = 0; e < c.length; e++) if (c[e] > 0) mx = Math.max(mx, h[e] / c[e]); return mx; };
   assert.ok(slab(m.state) > slab(g.state), `no guard ${slab(m.state)} vs guard ${slab(g.state)}`);
 });
+
+test('slab form: free drift does not depend on concentration (same slab thickness)', () => {
+  const half = { c: ice.c.map(c => (c > 0 ? 0.5 : 0)), h: ice.c.map(c => (c > 0 ? 0.5 : 0)) };
+  const full = { c: ice.c.map(c => (c > 0 ? 1 : 0)), h: ice.c.map(c => (c > 0 ? 1 : 0)) };
+  // one step; nodes stopped by the free-drift pile guard (which depends on c) left out
+  const go = i => { const m = createModel(mesh, i, mesh.inside, byId('freedrift'), { remeshOn: false }); m.step(900, wind, {}); return m.state; };
+  const a = go(half), b = go(full);
+  let diff = 0, top = 0, n = 0;
+  for (let i = 0; i < a.u.length; i++) {
+    if (!(a.u[i] || a.v[i]) || !(b.u[i] || b.v[i])) continue;
+    n++; diff = Math.max(diff, Math.hypot(a.u[i] - b.u[i], a.v[i] - b.v[i])); top = Math.max(top, Math.hypot(b.u[i], b.v[i]));
+  }
+  assert.ok(n > 0.5 * a.u.length && top > 0.01 && diff < 1e-9 * top, `largest difference ${diff} m/s over ${n} nodes`);
+});
+
+test('stress scales with the area ratio, like c and h (as in the neXtSIM code)', () => {
+  // a rheology that only carries a constant stress (and applies none)
+  const keep = {
+    id: 'keep', name: 'keep', params: {},
+    createState: ne => ({ sxx: new Float64Array(ne).fill(1e3), syy: new Float64Array(ne).fill(-2e3), sxy: new Float64Array(ne).fill(5e2) }),
+    stress(ctx) { ctx.sxx.fill(0); ctx.syy.fill(0); ctx.sxy.fill(0); },
+  };
+  const m = createModel(mesh, ice, mesh.inside, keep, { remeshOn: false, exportEvery: 1e9 });
+  const area = st => { const { x, y, tri } = st, out = [];
+    for (let e = 0; e < tri.length / 3; e++) { const [a, b, c] = [tri[3 * e], tri[3 * e + 1], tri[3 * e + 2]];
+      out.push(((x[b] - x[a]) * (y[c] - y[a]) - (x[c] - x[a]) * (y[b] - y[a])) / 2); } return out; };
+  const a0 = area(m.state), c0 = Float64Array.from(m.state.c);
+  m.step(900, wind, {});
+  const a1 = area(m.state), { sxx, syy, sxy } = m.state.rstate;
+  let n = 0;
+  for (let e = 0; e < a0.length; e++) {
+    const r = a0[e] / a1[e];
+    if (c0[e] > 0) {
+      if (Math.abs(r - 1) > 1e-4) n++;
+      assert.ok(Math.abs(sxx[e] - 1e3 * r) < 1e-9 && Math.abs(syy[e] + 2e3 * r) < 1e-9 && Math.abs(sxy[e] - 5e2 * r) < 1e-9);
+    } else assert.equal(sxx[e], 1e3, 'open water: unchanged');
+  }
+  assert.ok(n > 100, 'triangles changed area');
+});

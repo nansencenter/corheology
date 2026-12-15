@@ -11,8 +11,8 @@
 //   flip      the diagonal shared by two triangles is swapped when that
 //             increases their smallest angle
 //   trim      a sliver with an edge on the mesh outline is removed; its ice
-//             goes to its neighbours (a detached sliver is removed only if it
-//             holds no ice)
+//             goes to its neighbours (for a detached sliver, which shares no
+//             edge, to the triangles at its corners)
 //
 // Fields on triangles are moved to the new triangles conservatively: each new
 // triangle gets the overlap-area-weighted average of the old triangles it
@@ -226,9 +226,11 @@ export function remesh(m, h, opts = {}, conserved = ['c', 'h']) {
     const w = v[(outer[0] + 2) % 3];
     const empty = names.every((_, f) => !cons[f] || T[t].f[f] === 0);
     if (outer.length === 1 && !F[w] && !empty && pinches(w, t)) return false;
-    const nbrs = [0, 1, 2].filter(k => !outer.includes(k))
+    let nbrs = [0, 1, 2].filter(k => !outer.includes(k))
       .flatMap(k => edgeTris(v[k], v[(k + 1) % 3]).filter(n => n !== t));
-    // a detached sliver can only go if it carries nothing that must be conserved
+    // a detached sliver (no edge shared) gives its ice to the triangles at its corners
+    if (!nbrs.length) nbrs = [...new Set(v.flatMap(n => [...S(n)]))].filter(n => n !== t);
+    // a sliver with no neighbours at all can only go if it carries nothing that must be conserved
     if (!nbrs.length && names.some((_, f) => cons[f] && T[t].f[f] !== 0)) return false;
     const A = area(v), nA = nbrs.map(n => area(T[n].v)), total = nA.reduce((p, q) => p + q, 0);
     names.forEach((_, f) => {

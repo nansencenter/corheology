@@ -33,9 +33,10 @@ export function strainRate(u, v, tri, g, exx, eyy, exy) {
   }
 }
 
-// Nodal internal force from element stress: F = -∫ hs σ · ∇N dA  (N per node),
-// with hs the slab thickness h/c (Ólason et al., 2026, Eqs. 1, 20, 21).
-// Adds into fx, fy.
+// Nodal internal force from element stress: F = −∫ h σ · ∇N dA (N per node),
+// with h the effective thickness (ice volume per unit area), as in the neXtSIM
+// code; the momentum equation divides it by the node's lumped area (slab
+// form, Ólason et al., 2026, Eqs. 1, 20, 21). Adds into fx, fy.
 export function internalForce(tri, g, h, sxx, syy, sxy, fx, fy) {
   const ne = tri.length / 3;
   for (let e = 0; e < ne; e++) {
@@ -49,12 +50,26 @@ export function internalForce(tri, g, h, sxx, syy, sxy, fx, fy) {
   }
 }
 
-// Lumped (diagonal) node quantities: sum over elements of value * area / 3.
-export function lump(tri, area, value, out, floor = 0) {
-  out.fill(0);
-  const ne = tri.length / 3;
-  for (let e = 0; e < ne; e++) {
-    const w = Math.max(value[e], floor) * area[e] / 3;
-    out[tri[3 * e]] += w; out[tri[3 * e + 1]] += w; out[tri[3 * e + 2]] += w;
+// Neighbours of each node (nodes joined to it by an edge), as lists:
+// node i's neighbours are list[start[i]] … list[start[i + 1] − 1].
+export function nodeNeighbours(tri, nn) {
+  const count = new Int32Array(nn + 1);
+  for (let q = 0; q < tri.length; q++) count[tri[q] + 1] += 2;
+  for (let i = 0; i < nn; i++) count[i + 1] += count[i];
+  const all = new Int32Array(count[nn]), fill = count.slice(0, nn);
+  for (let e = 0; e < tri.length; e += 3)
+    for (let k = 0; k < 3; k++) {
+      const i = tri[e + k];
+      all[fill[i]++] = tri[e + (k + 1) % 3]; all[fill[i]++] = tri[e + (k + 2) % 3];
+    }
+  // each edge appears from both of its triangles: keep one of each
+  const start = new Int32Array(nn + 1), list = new Int32Array(all.length);
+  let n = 0;
+  for (let i = 0; i < nn; i++) {
+    start[i] = n;
+    const seg = all.subarray(count[i], count[i + 1]).sort();
+    for (let j = 0; j < seg.length; j++) if (j === 0 || seg[j] !== seg[j - 1]) list[n++] = seg[j];
   }
+  start[nn] = n;
+  return { start, list: list.subarray(0, n) };
 }

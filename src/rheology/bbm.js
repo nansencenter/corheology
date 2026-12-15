@@ -10,7 +10,7 @@
 // Notation (as in the whole model; see model.js):
 //   c          concentration A, 0..1
 //   h          effective thickness, m (ice volume per unit area)
-//   hs = h/c   slab thickness, m: the paper's h in ∇·(σ h)
+//   h/c        slab thickness, m
 //   σ          vertically averaged stress, Pa (negative = compression)
 //   ε̇          strain rate, 1/s;  ε̇12 = ½(∂u/∂y + ∂v/∂x)
 //   d          damage, 0 ≤ d < 1
@@ -65,11 +65,12 @@
 // The stress equation is explicit in the strain rate, so it is stepped with
 // sub-steps short enough for elastic waves to cross at most `courant` of the
 // smallest triangle altitude per sub-step. In an element the wave speed is
-// c_E = √(E (h/c) / (ρ max(h, H_FLOOR) (1 − ν²))): stress acts on the slab
-// thickness h/c while the mass is ρ h (with the model's mass floor).
-// Squeezed triangles therefore get more sub-steps.
+// c_E = √(E h / (ρ h_m (1 − ν²))): the internal force acts with the effective
+// thickness h, and the node mass per unit area is the slab mass ρ h_m, with
+// h_m the lightest of the element's nodes (ctx.hm; see model.js). Squeezed
+// triangles, and ice next to much thinner ice, get more sub-steps.
 
-import { PHYSICS, H_FLOOR } from '../physics/momentum.js';
+import { PHYSICS } from '../physics/momentum.js';
 
 const MIN_C = 0.1;            // no stress and no damage at or below this concentration
 
@@ -98,13 +99,13 @@ export default {
   },
 
   // sub-steps so that an elastic wave crosses at most `courant` of any element per sub-step
-  substeps({ dt, p, ne, alt, c, h, state }) {
+  substeps({ dt, p, ne, alt, hm, c, h, state }) {
     const k = p.Y / (PHYSICS.rhoIce * (1 - p.nu * p.nu));
     let rate = 0;                                  // largest c_E / altitude, 1/s
     for (let e = 0; e < ne; e++) {
       const A = c[e];
       if (!(A > MIN_C) || !(alt[e] > 0)) continue;           // no stress there
-      const cE2 = k * (1 - state.d[e]) * Math.exp(-p.C * (1 - A)) * (h[e] / A) / Math.max(h[e], H_FLOOR);
+      const cE2 = k * (1 - state.d[e]) * Math.exp(-p.C * (1 - A)) * h[e] / hm[e];
       rate = Math.max(rate, Math.sqrt(cE2) / alt[e]);
     }
     return Math.max(1, Math.ceil(dt * rate / p.courant));

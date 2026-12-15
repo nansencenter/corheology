@@ -4,20 +4,25 @@
 //   c   ice concentration, 0..1 (per triangle)
 //   h   effective thickness = ice volume per unit area, m (per triangle);
 //       h × area is the ice volume, which the model conserves
-//   h / c   slab thickness: thickness of the ice itself, m; the internal
-//           force is ∇·(σ h/c), as in neXtSIM (Ólason et al., 2026, Eq. 1)
+//   h / c   slab thickness: thickness of the ice itself, m; the node mass is
+//           the slab mass ρ h/c per unit area, as in neXtSIM (see
+//           physics/momentum.js)
 //   u, v    velocity of the nodes, m/s
 //
 // One time step dt:
-//   1. geometry of the current mesh (areas, shape-function gradients), lumped
-//      node mass and ice area, Coriolis parameter per node
+//   1. geometry of the current mesh (areas, shape-function gradients), node
+//      slab mass and lumped area, Coriolis parameter per node; open-water
+//      nodes (no ice around) start at rest
 //   2-3. N sub-steps of dt / N, on the fixed mesh (N = 1 for free drift; stiff
 //      rheologies such as BBM ask for many):
 //        strain rate -> rheology -> stress -> nodal internal force (numerics + rheology)
-//        node velocities from the momentum equation                (physics)
+//        node velocities from the momentum equation, ice nodes only (physics)
+//      then open-water nodes get velocities smoothed out from the ice
 //   4. nodes move by velocity × dt; closed-boundary (land) nodes stay fixed
 //   5. ice area and volume are conserved per element: c, h scale with 1/area,
-//      c is capped at 1 (extra volume piles up as thicker ice)
+//      c is capped at 1 (extra volume piles up as thicker ice); the stress
+//      (rheology state sxx, syy, sxy) scales the same way, as in the neXtSIM
+//      code
 //   6. every `exportEvery` steps, triangles whose centre has left the domain
 //      through an open boundary are removed, with their ice ("exported")
 //   7. if triangles have become too small, too large or too thin, the mesh is
@@ -28,8 +33,8 @@
 // in a triangle thicker than `maxPile`. For all rheologies it stops nodes that
 // would turn a triangle inside out. A real rheology (BBM) resists pile-up itself.
 
-import { geometry, strainRate, lump } from '../numerics/fem.js';
-import { coriolis, PHYSICS, H_FLOOR, C_FLOOR } from '../physics/momentum.js';
+import { geometry, strainRate, nodeNeighbours } from '../numerics/fem.js';
+import { coriolis, fillOpenWater, PHYSICS, MIN_SLAB } from '../physics/momentum.js';
 import { CLOSED } from '../mesh/generate.js';
 import { remesh, needsRemesh, REMESH_DEFAULTS } from '../mesh/remesh.js';
 import { spatialOrder, applyOrder } from '../mesh/order.js';
@@ -38,6 +43,8 @@ import { shared } from './pool.js';
 import { RHEOLOGIES } from '../rheology/index.js';
 
 const MAX_SUBSTEPS = 5000;
+// Rounds of neighbour averaging that carry ice velocities into open water (neXtSIM: 50)
+const OPEN_WATER_PASSES = 50;
 // Threads are used only when a step has at least this much work (triangles ×
 // sub-steps): below it, starting the threads costs more than it saves.
 const PARALLEL_WORK = 2e5;
@@ -92,12 +99,13 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
     const F = n => new Float64Array(n);
     return {
       exx: F(ne), eyy: F(ne), exy: F(ne), sxx: F(ne), syy: F(ne), sxy: F(ne), oldArea: F(ne),
-      hs: F(ne), alt: F(ne), size: F(ne),
-      fx: F(nn), fy: F(nn), mass: F(nn), iceArea: F(nn), cor: F(nn), ox: F(nn), oy: F(nn),
-      gone: new Uint8Array(ne), used: new Int32Array(nn),
+      hm: F(ne), alt: F(ne), size: F(ne),
+      fx: F(nn), fy: F(nn), mass: F(nn), rarea: F(nn), cor: F(nn), ox: F(nn), oy: F(nn),
+      tmp: F(2 * nn), gone: new Uint8Array(ne), used: new Int32Array(nn),
     };
   }
-  const NODE_BUF = ['fx', 'fy', 'mass', 'iceArea', 'cor', 'ox', 'oy', 'used'];
+  const NODE_BUF = ['fx', 'fy', 'mass', 'rarea', 'cor', 'ox', 'oy', 'used'];
+  let nb = null, nbTri = null;                        // node neighbours, and the mesh they are for
   let substeps = 1;                                   // sub-steps used in the last step
   const work = {};                                    // rheology scratch memory (see prepare)
   let pool = null, threads = 1;                       // thread pool (pool.js), threads used last step
@@ -118,16 +126,27 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
     if (pool && !pool.broken) share();
     const { x, y, u, v, tri, g, c, h, buf } = s;
     const nn = x.length, ne = tri.length / 3;
-    const { fx, fy, mass, iceArea, cor, ox, oy, oldArea, gone } = buf;
+    const { fx, fy, mass, rarea, cor, ox, oy, oldArea, gone, hm } = buf;
 
-    // 1. geometry, and node quantities that stay fixed during the sub-steps
+    // 1. geometry, and node quantities that stay fixed during the sub-steps:
+    //    slab mass per unit area (area-weighted mean of ρ h/c over the
+    //    surrounding triangles) and reciprocal lumped area 3 / Σ area
     geometry(x, y, tri, g);
-    lump(tri, g.area, h, mass, H_FLOOR);
-    for (let i = 0; i < nn; i++) mass[i] *= PHYSICS.rhoIce;
-    lump(tri, g.area, c, iceArea, C_FLOOR);
+    mass.fill(0); rarea.fill(0);
+    for (let e = 0; e < ne; e++) {
+      const A = g.area[e], m = c[e] > 0 ? PHYSICS.rhoIce * h[e] / c[e] * A : 0;
+      for (let k = 0; k < 3; k++) { const i = tri[3 * e + k]; mass[i] += m; rarea[i] += A; }
+    }
+    for (let i = 0; i < nn; i++) {
+      mass[i] /= rarea[i]; rarea[i] = 3 / rarea[i];
+      if (mass[i] === 0) { u[i] = 0; v[i] = 0; }      // open water: filled in after the sub-steps
+    }
     coriolis(x, y, cor);
-    const hs = buf.hs;                                // slab thickness, 0 in open water
-    for (let e = 0; e < ne; e++) hs[e] = c[e] > 0 ? h[e] / c[e] : 0;
+    // per triangle, the lightest of its nodes as a slab thickness (mass / ρ,
+    // at least MIN_SLAB): the rheology's stability limit depends on it
+    const mMin = PHYSICS.rhoIce * MIN_SLAB;
+    for (let e = 0; e < ne; e++)
+      hm[e] = Math.max(mMin, Math.min(mass[tri[3 * e]], mass[tri[3 * e + 1]], mass[tri[3 * e + 2]])) / PHYSICS.rhoIce;
 
     // sizes of each triangle, for the rheology: mean edge length (its Δx, as
     // neXtSIM's M_delta_x, e.g. for the damage time scale) and smallest
@@ -146,13 +165,13 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
     // 2-3. sub-steps: stress, internal force, velocities
     const rh = s.rheology;
     if (rh.substeps) {
-      const n = rh.substeps({ dt, p: params, dx: hRes, res, ne, alt, size, c, h, state: s.rstate });
+      const n = rh.substeps({ dt, p: params, dx: hRes, res, ne, alt, size, hm, c, h, state: s.rstate });
       substeps = Math.min(MAX_SUBSTEPS, Math.max(1, Math.ceil(n)));
     } else substeps = 1;
     const job = {
       K: 1, eSplit: Int32Array.of(0, ne), nSplit: Int32Array.of(0, nn),
-      tri, nx: g.nx, ny: g.ny, area: g.area, size, hs, c, h,
-      u, v, mass, iceArea, cor, fixed: s.fixed, fx, fy,
+      tri, nx: g.nx, ny: g.ny, area: g.area, size, c, h,
+      u, v, mass, rarea, cor, fixed: s.fixed, fx, fy,
       exx: buf.exx, eyy: buf.eyy, exy: buf.exy, sxx: buf.sxx, syy: buf.syy, sxy: buf.sxy,
       state: s.rstate, params, forcing, dx: hRes, res, dt, nsub: substeps, rheologyId: rh.id,
     };
@@ -168,6 +187,8 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
       }
       threads = pool.K;
     } else runSubsteps(job, 0, rh, work);
+    if (nbTri !== tri) { nb = nodeNeighbours(tri, nn); nbTri = tri; }
+    fillOpenWater(u, v, mass, s.fixed, nb, OPEN_WATER_PASSES, buf.tmp);
 
     // 4. move nodes, stopping those that would invert a triangle or (free
     //    drift) pile its ice up beyond maxPile
@@ -193,13 +214,18 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
       if (!bad) break;
     }
 
-    // 5. conserve ice area and volume per element
+    // 5. conserve ice area and volume per element; stress scales likewise
+    //    (as in the neXtSIM code)
     oldArea.set(g.area);
     geometry(x, y, tri, g);
+    const { sxx: Sxx, syy: Syy, sxy: Sxy } = s.rstate;
+    const scaleStress = !!(Sxx && Syy && Sxy);
     for (let e = 0; e < ne; e++) {
+      if (!(c[e] > 0)) continue;
       const r = oldArea[e] / g.area[e];
       c[e] = Math.min(1, c[e] * r);
       h[e] *= r;
+      if (scaleStress) { Sxx[e] *= r; Syy[e] *= r; Sxy[e] *= r; }
     }
 
     // 6. open boundary: drop triangles whose centre left the domain

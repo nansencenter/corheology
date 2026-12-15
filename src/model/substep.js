@@ -24,9 +24,9 @@
 //   K                  number of threads
 //   eSplit, nSplit     Int32Array(K + 1): triangle and node ranges per thread
 //   tri, nx, ny, area  mesh (see numerics/fem.js), size mean edge length per
-//                      triangle, hs slab thickness
+//                      triangle
 //   c, h               concentration, effective thickness
-//   u, v, mass, iceArea, cor, fixed, fx, fy   per node (see physics/momentum.js)
+//   u, v, mass, rarea, cor, fixed, fx, fy     per node (see physics/momentum.js)
 //   exx, eyy, exy, sxx, syy, sxy               per triangle work arrays
 //   state              the rheology's per-triangle memory
 //   params, forcing, dx, res (mesh resolution, see model.js), dt (full model
@@ -85,7 +85,7 @@ export function runSubsteps(job, id, rh, work) {
   const n0 = job.nSplit[id], n1 = job.nSplit[id + 1];
   const E = a => a.subarray(e0, e1), E3 = a => a.subarray(3 * e0, 3 * e1), N = a => a.subarray(n0, n1);
 
-  const myTri = E3(tri), g = { area: E(job.area), nx: E3(job.nx), ny: E3(job.ny) }, hs = E(job.hs);
+  const myTri = E3(tri), g = { area: E(job.area), nx: E3(job.nx), ny: E3(job.ny) };
   const state = {};
   for (const k of Object.keys(job.state)) state[k] = E(job.state[k]);
   const ctx = {
@@ -111,7 +111,7 @@ export function runSubsteps(job, id, rh, work) {
       if (a <= b && a < n1 && b >= n0) from.push(k, Math.max(a, n0), Math.min(b, n1 - 1));
     }
   }
-  const nodes = { u: N(u), v: N(v), mass: N(job.mass), iceArea: N(job.iceArea),
+  const nodes = { u: N(u), v: N(v), mass: N(job.mass), rarea: N(job.rarea),
     fx: N(job.fx), fy: N(job.fy), cor: N(job.cor), fixed: N(job.fixed) };
   const part = job.part, Fx = job.fx, Fy = job.fy;
 
@@ -119,7 +119,7 @@ export function runSubsteps(job, id, rh, work) {
     strainRate(u, v, myTri, g, ctx.exx, ctx.eyy, ctx.exy);
     rh.stress(ctx);
     if (lo <= hi) { fx.fill(0, lo, hi + 1); fy.fill(0, lo, hi + 1); }
-    internalForce(myTri, g, hs, ctx.sxx, ctx.syy, ctx.sxy, fx, fy);
+    internalForce(myTri, g, ctx.h, ctx.sxx, ctx.syy, ctx.sxy, fx, fy);
     if (K > 1) {
       barrier(job.ctl, K);
       Fx.fill(0, n0, n1); Fy.fill(0, n0, n1);

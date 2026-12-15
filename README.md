@@ -13,11 +13,14 @@ code, try a new sea-ice rheology, and propose it through a pull request.
 
 - **Lagrangian ice.** The ice is a cloud of points that move with the ice and are
   connected into a triangular mesh, as in [neXtSIM](https://github.com/nextsimhub).
-- **Momentum equation (simplified).**
-  `m du/dt = A (τ_air + τ_water) − m f k × u + ∇·(σ H)`, with m = ρ A H
-  The terms are wind stress, water drag (ocean currents are zero for now), the
-  Coriolis force and internal stress acting on the slab thickness H, as in
-  neXtSIM (Ólason et al., 2026, Eq. 1). Water drag is turned by the ocean
+- **Momentum equation (simplified).** In the slab form of the neXtSIM code,
+  per unit area: `m du/dt = τ_air + τ_water − m f k × u + ∇·(σ h)`, where m
+  is the slab mass ρ h/c (h the effective thickness, c the concentration) and
+  the drag is not multiplied by c. The terms are wind stress, water drag
+  (ocean currents are zero for now), the Coriolis force and internal stress.
+  Nodes with no ice around are not solved; their velocities are smoothed out
+  from the ice, as in neXtSIM. Stress scales with each triangle's change of
+  area, like c and h, as in the neXtSIM code. Water drag is turned by the ocean
   turning angle (20°). Drag coefficients (air 2.125 × 10⁻³, water
   6.1625 × 10⁻³) and air density (1.22 kg/m³) are those of neXtSIM's
   operational 10 km runs with ECMWF winds; all can be changed in the Forcing
@@ -161,6 +164,9 @@ Done:
 - Closer to the neXtSIM code, step 2 (BBM): damage over t_d, ridging
   threshold with the effective thickness, healing slowed by low
   concentration, no stress at or below 10% concentration.
+- Closer to the neXtSIM code, step 3: momentum equation in slab form (node
+  mass, drag, internal force), open-water velocities smoothed from the ice,
+  stress scaled with the area change.
 
 Next: contributor tools.
 

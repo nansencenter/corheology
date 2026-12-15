@@ -20,7 +20,9 @@
 // object returned by createState, so keep all per-element memory there, one
 // value per element per array. Remeshing gives new triangles the area-weighted
 // average of the old ones they overlap, so store intensive quantities (damage,
-// stress), not amounts.
+// stress), not amounts. State arrays named sxx, syy, sxy are taken to be the
+// stress: when the ice moves, the model scales them with the element's area
+// ratio (old / new area), as it does c and h (as in the neXtSIM code).
 
 export default {
   id: 'template',                      // unique, used in code and URLs
@@ -39,8 +41,10 @@ export default {
   // node velocities on the same mesh, and stress() gets dt / N as ctx.dt.
   // Called once per step with dt (s), p (parameters), dx (nominal mesh
   // resolution, m), res (√(mean triangle area), m), and per element (length ne): alt (smallest altitude of the
-  // triangle, m), size (mean edge length, m), c, h, and state. Leave out for one sub-step.
-  substeps({ dt, p, dx, ne, alt, size, c, h, state }) { return 1; },
+  // triangle, m), size (mean edge length, m), hm (node mass per unit area of the
+  // triangle's lightest node, as a slab thickness mass / ρ_i, m), c, h, and state.
+  // Leave out for one sub-step.
+  substeps({ dt, p, dx, ne, alt, size, hm, c, h, state }) { return 1; },
 
   // Optional. Set true only if the rheology gives no resistance to
   // compression (like free drift): the model then stops nodes that would pile

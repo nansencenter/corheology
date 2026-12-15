@@ -28,7 +28,8 @@
 //   u, v, mass, iceArea, cor, fixed, fx, fy   per node (see physics/momentum.js)
 //   exx, eyy, exy, sxx, syy, sxy               per triangle work arrays
 //   state              the rheology's per-triangle memory
-//   params, forcing, dx, dt (full model step), nsub (number of sub-steps)
+//   params, forcing, dx, res (mesh resolution, see model.js), dt (full model
+//   step), nsub (number of sub-steps)
 //   part, span, ctl    K > 1: per-thread forces, node span per thread, barrier
 
 import { strainRate, internalForce } from '../numerics/fem.js';
@@ -87,7 +88,7 @@ export function runSubsteps(job, id, rh, work) {
   const state = {};
   for (const k of Object.keys(job.state)) state[k] = E(job.state[k]);
   const ctx = {
-    ne: e1 - e0, dt: job.dt, dx: job.dx, p: job.params, state, h: E(job.h), c: E(job.c), area: g.area, work,
+    ne: e1 - e0, dt: job.dt, dx: job.dx, res: job.res, p: job.params, state, h: E(job.h), c: E(job.c), area: g.area, work,
     exx: E(job.exx), eyy: E(job.eyy), exy: E(job.exy), sxx: E(job.sxx), syy: E(job.syy), sxy: E(job.sxy),
   };
   if (rh.prepare) rh.prepare(ctx);                  // per-step terms, fixed during sub-steps

@@ -17,16 +17,23 @@ code, try a new sea-ice rheology, and propose it through a pull request.
   `m du/dt = A (τ_air + τ_water) − m f k × u + ∇·(σ H)`, with m = ρ A H
   The terms are wind stress, water drag (ocean currents are zero for now), the
   Coriolis force and internal stress acting on the slab thickness H, as in
-  neXtSIM (Ólason et al., 2026, Eq. 1). Sea-surface tilt and landfast-ice
-  grounding are not included.
+  neXtSIM (Ólason et al., 2026, Eq. 1). Water drag is turned by the ocean
+  turning angle (20°). Drag coefficients (air 2.125 × 10⁻³, water
+  6.1625 × 10⁻³) and air density (1.22 kg/m³) are those of neXtSIM's
+  operational 10 km runs with ECMWF winds; all can be changed in the Forcing
+  tab. Sea-surface tilt and landfast-ice grounding are not included.
 - **Rheology.** The internal stress σ comes from a pluggable rheology module:
   1. Free drift (no internal stress)
   2. BBM, Brittle Bingham–Maxwell, as in neXtSIM v2: elastic and viscous
      stress, resistance to ridging, damage when the stress reaches the
      Mohr–Coulomb envelope, and healing. Equations from Ólason et al. (2026,
-     GMD, Sect. 3.3), parameters from Ólason et al. (2022, JAMES), with
-     internal friction μ = 0.7. Without thermodynamics, the healing time is a
-     constant (15 days). Stiff rheologies are stepped with sub-steps short
+     GMD, Sect. 3.3). Parameters from neXtSIM's operational 10 km
+     configuration (concentration exponent C = 30, ridging strength
+     P* = 7 kPa, cohesion c_ref = 1.35 MPa), otherwise neXtSIM's defaults
+     (Ólason et al., 2022, JAMES), with internal friction μ = 0.7. As in
+     neXtSIM, cohesion scales as √(l_ref / R) with R = √(mean triangle area)
+     (6.75 km on the 10 km mesh). Without thermodynamics, the healing time is
+     a constant (15 days). Stiff rheologies are stepped with sub-steps short
      enough for elastic waves to cross the smallest triangle.
 - **Domain.** Built from a satellite sea-ice concentration (SIC) map: water
   within 100 km of ice (SIC > 0) and north of 65°N, keeping the largest
@@ -142,6 +149,9 @@ Done:
   compression), healing, and a damage map in the Display tab.
 - Speed: per-step terms of BBM computed once per step, spatial numbering of
   the mesh, and threads for the sub-steps.
+- Closer to the neXtSIM code, step 1: parameters, drag coefficients and air
+  density of neXtSIM's operational 10 km configuration, ocean turning angle,
+  and cohesion scaled with √(mean triangle area).
 
 Next: contributor tools.
 

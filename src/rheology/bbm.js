@@ -1,8 +1,11 @@
 // BBM: Brittle Bingham–Maxwell rheology, as in neXtSIM v2.
 //
 // Equations follow Ólason et al. (2026), GMD 19, 6467–6496, Sect. 3.3
-// (numbers below are that paper's), with parameter values from
-// Ólason et al. (2022), JAMES 14, e2021MS002685.
+// (numbers below are that paper's). Parameter values are those of neXtSIM's
+// operational 10 km configuration where it sets them (C = 30, P* = 7 kPa,
+// c_ref = 1.35 MPa; c_ref as in Ólason et al. 2026, Table 1), and neXtSIM's
+// defaults otherwise, which are those of Ólason et al. (2022), JAMES 14,
+// e2021MS002685.
 //
 // Notation (as in the whole model; see model.js):
 //   c          concentration A, 0..1
@@ -32,7 +35,9 @@
 //
 // Damage, after σ' each sub-step. Mohr–Coulomb envelope τ = c − μ σN (32),
 // capped at high compression by N:
-//   c = c_ref √(l_ref / Δx),  N = N_ref √(l_ref / Δx)       (2022, Eqs. 22, 30)
+//   c = c_ref √(l_ref / R),  N = N_ref √(l_ref / R)         (2022, Eqs. 22, 30)
+// with R the mesh resolution as neXtSIM measures it: √(mean triangle area) of
+// the initial mesh (ctx.res; ≈ 0.65 × the mean edge length).
 //   d_crit = −N / σN          if σN < −N                         (45)
 //          = c / (τ + μ σN)   if τ > c − μ σN
 // (if both apply, the smaller d_crit, so the stress ends inside both limits).
@@ -65,14 +70,14 @@ export default {
   reference: 'Ólason et al. (2022), JAMES, doi:10.1029/2021MS002685; Ólason et al. (2026), GMD, doi:10.5194/gmd-19-6467-2026',
 
   params: {
-    Y: { value: 5.96e8, min: 1e6, max: 1e10, step: 1e7, unit: 'Pa', label: 'Young modulus Y' },
+    Y: { value: 5.9605e8, min: 1e6, max: 1e10, step: 1e7, unit: 'Pa', label: 'Young modulus Y' },
     nu: { value: 1 / 3, min: 0, max: 0.49, step: 0.01, label: 'Poisson ratio ν' },
     lambda0: { value: 1e7, min: 1e3, max: 1e9, step: 1e6, unit: 's', label: 'Undamaged relaxation time λ0' },
     alpha: { value: 5, min: 1, max: 10, step: 0.5, label: 'Damage exponent of viscosity α' },
-    C: { value: 20, min: 0, max: 50, step: 1, label: 'Concentration exponent C' },
-    Pstar: { value: 1e4, min: 0, max: 1e6, step: 1e3, unit: 'Pa', label: 'Ridging strength P*' },
+    C: { value: 30, min: 0, max: 50, step: 1, label: 'Concentration exponent C' },
+    Pstar: { value: 7e3, min: 0, max: 1e6, step: 1e3, unit: 'Pa', label: 'Ridging strength P*' },
     n: { value: 1.5, min: 1, max: 2, step: 0.1, label: 'Thickness exponent of Pmax n' },
-    cref: { value: 2e6, min: 0, max: 1e8, step: 1e5, unit: 'Pa', label: 'Cohesion at the reference scale c_ref' },
+    cref: { value: 1.35e6, min: 0, max: 1e8, step: 1e5, unit: 'Pa', label: 'Cohesion at the reference scale c_ref' },
     lref: { value: 0.1, min: 0.01, max: 10, step: 0.01, unit: 'm', label: 'Reference length scale l_ref' },
     mu: { value: 0.7, min: 0, max: 2, step: 0.05, label: 'Internal friction coefficient μ' },
     Nref: { value: 1e10, min: 1e6, max: 1e12, step: 1e9, unit: 'Pa', label: 'Compressive stress limit at the reference scale N_ref' },
@@ -119,14 +124,14 @@ export default {
   },
 
   stress(ctx) {
-    const { ne, exx, eyy, exy, dt, dx, p, state, work } = ctx;
+    const { ne, exx, eyy, exy, dt, dx, res, p, state, work } = ctx;
     const { sxx, syy, sxy, d } = state;
     const { conc, Pmax } = work;
     const out1 = ctx.sxx, out2 = ctx.syy, out3 = ctx.sxy;
     const nu = p.nu, mu = p.mu, Y = p.Y, lambda0 = p.lambda0, am1 = p.alpha - 1;
     const pow4 = am1 === 4;                                 // α = 5: (·)^4 without Math.pow
     const f = 1 / (1 - nu * nu);
-    const scale = Math.sqrt(p.lref / dx);
+    const scale = Math.sqrt(p.lref / res);                 // size effect, R = √(mean triangle area)
     const coh = p.cref * scale, Nmax = p.Nref * scale;     // cohesion, compressive limit, Pa
     const healStep = dt / (p.heal * 86400);
     const slow = !!p.slowDamage, shear = 1 / (2 * (1 + nu) * PHYSICS.rhoIce);

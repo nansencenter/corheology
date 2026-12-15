@@ -62,6 +62,11 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
   geometry(s.x, s.y, s.tri, s.g);
   let maxPile = opts.maxPile ?? 20;                   // m
   const hRes = opts.h ?? mesh.h ?? 50e3;              // mesh resolution, m
+  // resolution as neXtSIM measures it, for the size effect on ice strength:
+  // √(mean triangle area) of the initial mesh, m (≈ 0.65 × the edge length)
+  let meshArea = 0;
+  for (let e = 0; e < ne; e++) meshArea += s.g.area[e];
+  const res = Math.sqrt(meshArea / ne);
   const minArea = 0.01 * hRes * hRes * Math.sqrt(3) / 4;
   let remeshOpts = { ...REMESH_DEFAULTS, ...opts.remesh }, remeshOn = opts.remeshOn ?? true;
   let quietSteps = 0;                                 // back-off after a pass that changed nothing
@@ -136,7 +141,7 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
           (x[d] - x[b]) ** 2 + (y[d] - y[b]) ** 2, (x[a] - x[d]) ** 2 + (y[a] - y[d]) ** 2);
         alt[e] = 2 * g.area[e] / Math.sqrt(l2);
       }
-      const n = rh.substeps({ dt, p: params, dx: hRes, ne, alt, c, h, state: s.rstate });
+      const n = rh.substeps({ dt, p: params, dx: hRes, res, ne, alt, c, h, state: s.rstate });
       substeps = Math.min(MAX_SUBSTEPS, Math.max(1, Math.ceil(n)));
     } else substeps = 1;
     const job = {
@@ -144,7 +149,7 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
       tri, nx: g.nx, ny: g.ny, area: g.area, hs, c, h,
       u, v, mass, iceArea, cor, fixed: s.fixed, fx, fy,
       exx: buf.exx, eyy: buf.eyy, exy: buf.exy, sxx: buf.sxx, syy: buf.syy, sxy: buf.sxy,
-      state: s.rstate, params, forcing, dx: hRes, dt, nsub: substeps, rheologyId: rh.id,
+      state: s.rstate, params, forcing, dx: hRes, res, dt, nsub: substeps, rheologyId: rh.id,
     };
     threads = 1;
     if (pool && !pool.broken && ne * substeps >= PARALLEL_WORK && RHEOLOGIES.find(r => r.id === rh.id) === rh) {
@@ -319,7 +324,7 @@ export function createModel(mesh, ice, inside, rheology, opts = {}) {
     }
     return {
       time: s.time, area, volume, hmax, vmax, vmean: vsum / u.length, exported: s.exported,
-      nodes: s.x.length, triangles: s.tri.length / 3, substeps, threads, remeshing: { ...s.remeshing },
+      nodes: s.x.length, triangles: s.tri.length / 3, res, substeps, threads, remeshing: { ...s.remeshing },
     };
   }
 

@@ -1,2 +1,5 @@
 # raw input data; the browser uses the converted JSON in data/
 *.nc
+# neXtSIM source and configuration, for comparison only
+nextsim/
+icepress.cfg

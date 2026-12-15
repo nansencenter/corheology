@@ -16,12 +16,12 @@ const p = paramValues(bbm);
 
 // one element, fully covered by 1 m ice, given strain rate and initial stress
 // (damage d0; returns the stress, and the new damage as a 4th value)
-function one({ exx = 0, eyy = 0, exy = 0, s = [0, 0, 0], c = 1, h = 1, dt = 10, dx = 1e4, d0 = 0, pp = p } = {}) {
+function one({ exx = 0, eyy = 0, exy = 0, s = [0, 0, 0], c = 1, h = 1, dt = 10, dx = 1e4, res = 0.65 * dx, d0 = 0, pp = p } = {}) {
   const state = bbm.createState(1, pp);
   [state.sxx[0], state.syy[0], state.sxy[0]] = s;
   state.d[0] = d0;
   const F = v => Float64Array.of(v);
-  const ctx = { ne: 1, dt, dx, p: pp, state, h: F(h), c: F(c), area: F(1e8),
+  const ctx = { ne: 1, dt, dx, res, p: pp, state, h: F(h), c: F(c), area: F(1e8),
     exx: F(exx), eyy: F(eyy), exy: F(exy), sxx: F(0), syy: F(0), sxy: F(0), work: {} };
   bbm.prepare(ctx);
   bbm.stress(ctx);
@@ -29,7 +29,7 @@ function one({ exx = 0, eyy = 0, exy = 0, s = [0, 0, 0], c = 1, h = 1, dt = 10, 
 }
 const inv = ([sxx, syy, sxy]) => [0.5 * (sxx + syy), Math.sqrt(0.25 * (sxx - syy) ** 2 + sxy ** 2)];
 const strong = { ...p, cref: 1e15 };                 // no damage: tests of the viscous part only
-const cohesion = dx => p.cref * Math.sqrt(p.lref / dx);
+const cohesion = res => p.cref * Math.sqrt(p.lref / res);   // res: √(mean triangle area)
 const close = (a, b, tol = 1e-12) => assert.ok(Math.abs(a - b) <= tol * Math.max(1, Math.abs(b)), `${a} vs ${b}`);
 
 test('BBM: small compression is purely elastic, σ = Δt E K:ε̇ (plane stress)', () => {
@@ -41,7 +41,7 @@ test('BBM: small compression is purely elastic, σ = Δt E K:ε̇ (plane stress)
   close(sxx - s0[0], k * (exx + p.nu * eyy)); close(syy - s0[1], k * (p.nu * exx + eyy));
   close(sxy - s0[2], k * (1 - p.nu) * exy);
   const [sN, tau] = inv([sxx, syy, sxy]);
-  assert.ok(tau < cohesion(1e4) - p.mu * sN, 'inside the envelope: no damage');
+  assert.ok(tau < cohesion(6.5e3) - p.mu * sN, 'inside the envelope: no damage');
 });
 
 test('BBM: tension relaxes with time λ0; compression beyond Pmax relaxes towards Pmax', () => {
@@ -74,11 +74,11 @@ test('BBM: no stress in open water; stiffness falls with concentration as e^(−
 });
 
 test('BBM damage: stress outside the Mohr–Coulomb envelope returns onto it', () => {
-  const dx = 1e4, c = cohesion(dx);
+  const res = 6.5e3, c = cohesion(res);
   for (const s of [[2e4, -1e4, 5e3], [-3e4, 1e4, 2e4], [1e4, 1e4, 0], [-5e4, -5e4, 6e4]]) {
     const [sN0, tau0] = inv(s);
     assert.ok(tau0 > c - p.mu * sN0, 'starts outside');
-    const out = one({ s, dt: 1e-6, dx, d0: 0.2 });        // tiny dt: σ' ≈ σⁿ
+    const out = one({ s, dt: 1e-6, res, d0: 0.2 });       // tiny dt: σ' ≈ σⁿ
     const [sN, tau] = inv(out);
     close(tau, c - p.mu * sN, 1e-6);
     const dcrit = c / (tau0 + p.mu * sN0);
@@ -88,8 +88,8 @@ test('BBM damage: stress outside the Mohr–Coulomb envelope returns onto it', (
 });
 
 test('BBM damage: compression beyond N is capped at N', () => {
-  const dx = 1e4, N = p.Nref * Math.sqrt(p.lref / dx), s0 = -2 * N;
-  const out = one({ s: [s0, s0, 0], dt: 1e-6, dx });
+  const res = 6.5e3, N = p.Nref * Math.sqrt(p.lref / res), s0 = -2 * N;
+  const out = one({ s: [s0, s0, 0], dt: 1e-6, res });
   close(inv(out)[0], -N, 1e-6);
 });
 
@@ -129,7 +129,7 @@ test('BBM on the Arctic mesh: stable, damages, drifts, resists convergence, cons
   assert.ok(Number.isFinite(s.vmax) && s.vmax < 1, `max speed ${s.vmax}`);
   assert.ok(Math.abs(s.volume + s.exported.volume - v0) < 1e-9 * v0, 'volume + exported is conserved');
   // stress on or inside the envelope, damage in [0, 1)
-  const coh = cohesion(50e3), d = [];
+  const coh = cohesion(s.res), d = [];
   for (let e = 0; e < c.length; e++) if (c[e] > 0) {
     assert.ok(F.tau[e] <= coh - p.mu * F.sN[e] + 1e-6 * coh, `element ${e} outside the envelope`);
     assert.ok(F.d[e] >= 0 && F.d[e] < 1);

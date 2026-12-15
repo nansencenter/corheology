@@ -103,6 +103,7 @@ function rebuildMesh() {
     ['Smallest angle', `${fmt(s.minAngle, '', 1)}°`],
     ['Angles below 30°', fmt(s.below30Pct, '%', 2)],
     ['Mesh area', fmt(s.areaKm2 / 1e3, 'thousand km²')],
+    ['√(mean triangle area), for strength', fmt(Math.sqrt(s.areaKm2 / s.triangles), 'km', 2)],
     ['Closed / open boundary', `${fmt(s.closedKm)} / ${fmt(s.openKm, 'km')}`],
     ['Small islands left out', s.islandsDropped],
   ]);
@@ -137,7 +138,8 @@ function restart() {
 function sendSettings() {
   worker.postMessage({
     type: 'settings',
-    forcing: { windSpeed: num('wind-speed'), windDir: num('wind-dir'), Ca: num('ca'), Cw: num('cw') },
+    forcing: { windSpeed: num('wind-speed'), windDir: num('wind-dir'),
+      Ca: num('ca') * 1e-3, Cw: num('cw') * 1e-3, turn: num('turn') },
     params: paramValues(rheology, rheologyValues),
     dt: num('dt'), stepsPerFrame: num('steps-per-frame'), maxPile: num('max-pile'), threads: num('threads'),
     remeshOn: $('remesh-on').checked,
@@ -182,7 +184,7 @@ $('restart').addEventListener('click', restart);
 for (const id of ['min-sic', 'margin', 'min-lat']) $(id).addEventListener('change', rebuildDomain);
 for (const id of ['resolution', 'seed']) $(id).addEventListener('change', rebuildMesh);
 for (const id of ['h-min', 'sic-full']) $(id).addEventListener('change', restart);
-for (const id of ['wind-speed', 'wind-dir', 'ca', 'cw', 'dt', 'steps-per-frame', 'max-pile', 'threads',
+for (const id of ['wind-speed', 'wind-dir', 'ca', 'cw', 'turn', 'dt', 'steps-per-frame', 'max-pile', 'threads',
   'remesh-on', 'remesh-min', 'remesh-max', 'remesh-angle', 'remesh-every'])
   $(id).addEventListener('change', sendSettings);
 

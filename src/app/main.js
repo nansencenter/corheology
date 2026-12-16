@@ -19,6 +19,9 @@ const FILES = {
   initSIT: 'data/sit_20261101.json',     // initial thickness
 };
 const $ = id => document.getElementById(id);
+// usage statistics (Umami, see index.html): what is used, never settings or model data
+const track = (name, data) => { try { window.umami?.track(name, data); } catch { /* blocked or offline */ } };
+const PRIVACY = ' Visits are counted with Umami, without cookies or personal data.';
 const num = id => Number($(id).value);
 
 // --- tabs -------------------------------------------------------------------
@@ -58,6 +61,7 @@ $('rheology-params').addEventListener('change', e => {
 });
 $('rheology').addEventListener('change', e => {
   rheology = byId(e.target.value);
+  track('rheology', { rheology: rheology.id });
   showRheology();
   restart();
 });
@@ -103,9 +107,9 @@ worker.onerror = e => { $('map-note').textContent = `Model worker failed: ${e.me
 const isFunnel = () => $('setup').value === 'funnel';
 function showSetup() {
   for (const g of document.querySelectorAll('.setup-group')) g.hidden = g.dataset.setup !== $('setup').value;
-  $('credit').textContent = isFunnel()
+  $('credit').textContent = (isFunnel()
     ? 'Idealised funnel: walls closed, top and nose open; ice placed at the start, no satellite data.'
-    : arcticCredit;
+    : arcticCredit) + PRIVACY;
 }
 let arcticCredit = '';
 
@@ -197,6 +201,7 @@ function sendSettings() {
 function run() {
   if (running || !ready) return;
   running = true;
+  track('run', { setup: $('setup').value, rheology: rheology.id });
   $('run').disabled = true; $('stop').disabled = false;
   worker.postMessage({ type: 'run' });
 }
@@ -231,6 +236,7 @@ for (const id of ['min-sic', 'margin', 'min-lat', 'funnel-top', 'funnel-height',
   'funnel-nose-width', 'funnel-depth', 'funnel-conc', 'funnel-thick']) $(id).addEventListener('change', rebuildDomain);
 $('setup').addEventListener('change', () => {
   $('resolution').value = isFunnel() ? 5 : 20;  // each setup's usual resolution, km
+  track('setup', { setup: $('setup').value });
   showSetup();
   map.reset();
   rebuildDomain();
@@ -253,6 +259,10 @@ for (const id of ['wind-speed', 'wind-dir']) $(id).addEventListener('input', syn
 syncWind();
 $('reset-view').addEventListener('click', () => map.reset());
 
+// time on the page: the statistics measure a visit from its first to its last
+// event, so send one every 2 minutes while the page is in view
+setInterval(() => { if (document.visibilityState === 'visible') track('still-here'); }, 120e3);
+
 // a different link typed or pasted into this tab: start again from it
 addEventListener('hashchange', () => location.reload());
 
@@ -260,6 +270,7 @@ addEventListener('hashchange', () => location.reload());
 // the address, also shown in the address bar
 $('copy-link').addEventListener('click', async () => {
   const url = makeLink(defaults, rheology, rheologyValues), b = $('copy-link');
+  track('copy-link');
   history.replaceState(null, '', url);
   let copied = false;
   try { await navigator.clipboard.writeText(url); copied = true; } catch { /* not allowed: show it instead */ }

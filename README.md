@@ -184,6 +184,16 @@ Done:
 
 Next: contributor tools.
 
+**Visit statistics.** The GitHub Pages site counts visits with
+[Umami](https://umami.is) (cloud), without cookies or personal data: page
+views, unique visitors (from a daily rotating hash), where visitors come
+from, browser and country, time on the page (a small event every 2 minutes
+while the page is in view), and which features are used (Run, Copy link,
+setup, rheology). Settings and model data are not sent, nor the part of the
+address after `#`. Browsers that ask not to be tracked are not counted, nor
+copies of the page run elsewhere. The script is kept in `src/vendor/umami.js`
+so that it loads on the cross-origin isolated page.
+
 Open the page with `#run` at the end of the address to start the model
 straight away. **Copy link** (top left of the map) copies a link with the
 current settings, those that differ from the defaults, for example

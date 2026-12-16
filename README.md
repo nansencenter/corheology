@@ -177,7 +177,11 @@ Done:
 Next: contributor tools.
 
 Open the page with `#run` at the end of the address to start the model
-straight away.
+straight away. **Copy link** (top left of the map) copies a link with the
+current settings, those that differ from the defaults, for example
+`…/corheology/#heal=15&wind-speed=8&field=shear`; add `&run` to start the
+model when the link is opened. The settings travel after `#`, so this works
+on a static host.
 
 ## Data
 

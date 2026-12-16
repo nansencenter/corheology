@@ -10,6 +10,7 @@ import { initialIce } from '../model/init.js';
 import { RHEOLOGIES, byId, paramValues } from '../rheology/index.js';
 import { createMap } from '../render/map.js';
 import { createWindControl } from './wind.js';
+import { captureDefaults, readLink, applyInputs, makeLink } from './link.js';
 
 const FILES = {
   domainSIC: 'data/sic_19980315.json',   // defines the domain and its boundaries
@@ -59,14 +60,30 @@ $('rheology').addEventListener('change', e => {
   showRheology();
   restart();
 });
+
+// --- settings from the address (link.js), before anything is built ----------
+const defaults = captureDefaults({ rheology: rheology.id });
+const link = readLink();
+if (link.rheology && RHEOLOGIES.some(r => r.id === link.rheology)) {
+  rheology = byId(link.rheology);
+  $('rheology').value = rheology.id;
+}
+for (const [k, v] of Object.entries(link.params)) {
+  const d = rheology.params[k];
+  if (d) rheologyValues[k] = Math.min(d.max ?? Infinity, Math.max(d.min ?? -Infinity, v));
+}
+applyInputs(link.inputs);
 showRheology();
 
 // --- state ------------------------------------------------------------------
 const map = createMap($('map'));
+const LAYER_BOXES = [['show-sic', 'sic'], ['show-domain', 'domain'], ['show-arrows', 'arrows'],
+  ['show-mesh', 'mesh'], ['show-boundary', 'boundary'], ['show-graticule', 'graticule']];
 map.layers.field = $('field').value;
+for (const [id, layer] of LAYER_BOXES) map.layers[layer] = $(id).checked;
 let grid, sic0, sit0, domain, coast, mesh;
 let running = false, ready = false;
-let autorun = location.hash === '#run'; // link straight to a running model
+let autorun = link.run;                 // link straight to a running model
 
 const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
 worker.onmessage = ({ data: m }) => {
@@ -202,6 +219,22 @@ for (const id of ['wind-speed', 'wind-dir']) $(id).addEventListener('input', syn
 syncWind();
 $('reset-view').addEventListener('click', () => map.reset());
 
+// a different link typed or pasted into this tab: start again from it
+addEventListener('hashchange', () => location.reload());
+
+// Copy link: the current settings (those that differ from the defaults) in
+// the address, also shown in the address bar
+$('copy-link').addEventListener('click', async () => {
+  const url = makeLink(defaults, rheology, rheologyValues), b = $('copy-link');
+  history.replaceState(null, '', url);
+  let copied = false;
+  try { await navigator.clipboard.writeText(url); copied = true; } catch { /* not allowed: show it instead */ }
+  if (!copied) window.prompt('Copy this link:', url);
+  b.textContent = copied ? 'Link copied' : 'Copy link';
+  clearTimeout(b.timer);
+  b.timer = setTimeout(() => { b.textContent = 'Copy link'; }, 2000);
+});
+
 // show or hide the control panel; remembered between visits
 function showPanel(show) {
   document.body.classList.toggle('panel-hidden', !show);
@@ -232,8 +265,7 @@ for (const id of OVERLAYS) {
 
 $('panel-toggle').addEventListener('click', () => showPanel(document.body.classList.contains('panel-hidden')));
 try { if (localStorage.getItem('corheology.panel') === 'hidden') showPanel(false); } catch { /* private mode */ }
-for (const [id, layer] of [['show-sic', 'sic'], ['show-domain', 'domain'], ['show-arrows', 'arrows'],
-  ['show-mesh', 'mesh'], ['show-boundary', 'boundary'], ['show-graticule', 'graticule']]) {
+for (const [id, layer] of LAYER_BOXES) {
   $(id).addEventListener('change', e => { map.layers[layer] = e.target.checked; map.draw(); });
 }
 

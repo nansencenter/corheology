@@ -102,6 +102,9 @@ body.panel-hidden #panel { visibility: hidden; border: 0; }
 #tabs button[aria-selected="true"] { color: #0b2233; border-bottom-color: #1677b5; font-weight: 600; }
 
 .tab[hidden] { display: none; }
+/* inputs of one setup (Mesh tab): laid out as part of the tab's grid */
+.setup-group { display: contents; }
+.setup-group[hidden] { display: none; }
 .tab { flex: 1 0 180px; min-height: 180px; overflow-y: auto; padding: 16px; display: grid; gap: 6px; align-content: start; }
 .tab label { font-size: 13px; color: #4a5c68; }
 .tab input, .tab select { font: inherit; padding: 6px 8px; border: 1px solid #c9d5dd; border-radius: 4px; }

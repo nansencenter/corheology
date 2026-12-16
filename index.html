@@ -78,18 +78,44 @@
       <p class="hint">Defaults as in neXtSIM's operational 10 km runs with ECMWF winds (air density 1.22 kg/m³). Water drag acts on the ice–water velocity difference turned by θ<sub>w</sub> to the left. Ocean currents are zero.</p>
     </section>
     <section class="tab" id="tab-mesh" hidden>
-      <h2>Model domain</h2>
-      <p class="hint">Water where SIC is above the threshold, plus a margin, north of the minimum latitude.</p>
-      <label for="min-sic">SIC threshold, % (domain uses SIC &gt; threshold)</label>
-      <input id="min-sic" type="number" value="0" min="0" max="99" step="1">
-      <label for="margin">Margin around ice, km</label>
-      <input id="margin" type="number" value="100" min="0" max="500" step="25">
-      <label for="min-lat">Minimum latitude, °N</label>
-      <input id="min-lat" type="number" value="65" min="55" max="85" step="1">
+      <label for="setup">Setup</label>
+      <select id="setup">
+        <option value="arctic" selected>Arctic (satellite SIC and thickness)</option>
+        <option value="funnel">Idealised funnel</option>
+      </select>
+      <div class="setup-group" data-setup="arctic">
+        <h2>Model domain</h2>
+        <p class="hint">Water where SIC is above the threshold, plus a margin, north of the minimum latitude.</p>
+        <label for="min-sic">SIC threshold, % (domain uses SIC &gt; threshold)</label>
+        <input id="min-sic" type="number" value="0" min="0" max="99" step="1">
+        <label for="margin">Margin around ice, km</label>
+        <input id="margin" type="number" value="100" min="0" max="500" step="25">
+        <label for="min-lat">Minimum latitude, °N</label>
+        <input id="min-lat" type="number" value="65" min="55" max="85" step="1">
+      </div>
+      <div class="setup-group" data-setup="funnel" hidden>
+        <h2>Funnel</h2>
+        <p class="hint">A funnel narrowing into a straight nose, top up on the map. Walls are closed (like land); the top and the end of the nose are open. Placed at the North Pole, so the Coriolis parameter is close to its polar value.</p>
+        <label for="funnel-top">Width at the top, km</label>
+        <input id="funnel-top" type="number" value="400" min="20" max="3000" step="10">
+        <label for="funnel-height">Height, including the nose, km</label>
+        <input id="funnel-height" type="number" value="500" min="20" max="3000" step="10">
+        <label for="funnel-nose-length">Nose length, km</label>
+        <input id="funnel-nose-length" type="number" value="100" min="0" max="2000" step="10">
+        <label for="funnel-nose-width">Nose width, km</label>
+        <input id="funnel-nose-width" type="number" value="100" min="5" max="3000" step="5">
+        <h2>Initial ice</h2>
+        <label for="funnel-depth">Ice from the top down to, km</label>
+        <input id="funnel-depth" type="number" value="400" min="0" max="3000" step="10">
+        <label for="funnel-conc">Concentration, %</label>
+        <input id="funnel-conc" type="number" value="100" min="0" max="100" step="1">
+        <label for="funnel-thick">Slab thickness, m</label>
+        <input id="funnel-thick" type="number" value="1" min="0.05" max="10" step="0.05">
+      </div>
       <dl id="domain-stats"></dl>
       <h2>Mesh</h2>
       <label for="resolution">Resolution (mean edge length), km</label>
-      <input id="resolution" type="number" value="20" min="10" max="200" step="5">
+      <input id="resolution" type="number" value="20" min="2" max="200" step="1">
       <label for="seed">Random seed for node placement</label>
       <input id="seed" type="number" value="1" min="1" step="1">
       <dl id="mesh-stats"></dl>
@@ -104,6 +130,7 @@
       <label for="remesh-every">Check the mesh every, time steps</label>
       <input id="remesh-every" type="number" value="8" min="1" max="100" step="1">
       <p class="hint">Collapse, split, flip and trim act on a few triangles at a time; ice area and volume are moved to the new triangles exactly (polygon overlap). Land nodes never move.</p>
+      <div class="setup-group" data-setup="arctic">
       <h2>Initial ice</h2>
       <p class="hint" id="init-source"></p>
       <label for="sic-full">OSI SAF SIC that counts as full ice, % (0: no correction)</label>
@@ -111,6 +138,7 @@
       <p class="hint">Satellite SIC underestimates thin and broken ice, and ice strength falls steeply with concentration. SIC s between 0 and this value is raised along a logarithm, 1 + 99 ln(1 + s) / ln(1 + value) %, and above it set to 100 %; open water stays open. With 40: 5 % → 49 %, 10 % → 65 %, 20 % → 82 %.</p>
       <label for="h-min">Minimum slab thickness where SIC &gt; 0, m</label>
       <input id="h-min" type="number" value="0.1" min="0" max="2" step="0.05">
+      </div>
     </section>
     <section class="tab" id="tab-display" hidden>
       <label for="field">Ice field</label>

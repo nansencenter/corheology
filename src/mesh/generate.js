@@ -107,7 +107,9 @@ function resampleRings(rings, h) {
     // runs of equal type: start vertex s (taken modulo n), c segments, length, type
     let runs = [];
     const start = r.type.findIndex((t, i) => t !== r.type[(i - 1 + n) % n]);
-    if (start < 0) runs.push({ s: 0, c: n, len: perimeter, type: r.type[0] });
+    // sharp outline (idealised setups): every vertex is a corner to keep
+    if (r.sharp) runs = r.pts.map((_, i) => ({ s: i, c: 1, len: seg[i], type: r.type[i] }));
+    else if (start < 0) runs.push({ s: 0, c: n, len: perimeter, type: r.type[0] });
     else {
       for (let k = 0; k < n; k++) {
         const i = (start + k) % n;

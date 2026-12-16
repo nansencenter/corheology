@@ -47,6 +47,13 @@ code, try a new sea-ice rheology, and propose it through a pull request.
      enough for elastic waves to cross the smallest triangle. Nodes move with the mean velocity over the
      sub-steps, as in neXtSIM, and the deformation shown comes from that
      motion; the velocity after the last sub-step rings with elastic waves.
+- **Idealised setup.** The Mesh tab offers an idealised funnel instead of
+  the Arctic: by default 400 km wide at the top, 500 km high, narrowing into
+  a nose 100 km long and 100 km wide, with 100%, 1 m ice down to the nose.
+  The walls are closed, the top and the end of the nose open. It is placed
+  at the North Pole of the map projection, so the Coriolis parameter is
+  close to its polar value. The dimensions and the ice can be changed; the
+  mesh resolution switches to 5 km.
 - **Domain.** Built from a satellite sea-ice concentration (SIC) map: water
   within 100 km of ice (SIC > 0) and north of 65°N, keeping the largest
   connected region. Where the domain meets land the boundary is **closed**:
@@ -173,6 +180,7 @@ Done:
 - Closer to the neXtSIM code, step 4: nodes move with the mean velocity over
   the sub-steps; deformation is computed from it. A fixed number of BBM
   sub-steps (120 in neXtSIM; 200 here by default).
+- Idealised funnel setup (Mesh tab), without satellite data.
 
 Next: contributor tools.
 

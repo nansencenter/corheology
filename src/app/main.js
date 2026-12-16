@@ -5,6 +5,7 @@
 import { loadGrid, toLatLon, LAND } from '../geo/grid.js';
 import { loadThickness } from '../geo/field.js';
 import { buildDomain, contour } from '../geo/domain.js';
+import { buildFunnel, funnelIce } from '../geo/idealized.js';
 import { generateMesh } from '../mesh/generate.js';
 import { initialIce } from '../model/init.js';
 import { RHEOLOGIES, byId, paramValues } from '../rheology/index.js';
@@ -98,12 +99,37 @@ worker.onmessage = ({ data: m }) => {
 };
 worker.onerror = e => { $('map-note').textContent = `Model worker failed: ${e.message}`; };
 
+// setup (Mesh tab): the Arctic from satellite data, or an idealised funnel
+const isFunnel = () => $('setup').value === 'funnel';
+function showSetup() {
+  for (const g of document.querySelectorAll('.setup-group')) g.hidden = g.dataset.setup !== $('setup').value;
+  $('credit').textContent = isFunnel()
+    ? 'Idealised funnel: walls closed, top and nose open; ice placed at the start, no satellite data.'
+    : arcticCredit;
+}
+let arcticCredit = '';
+
 function rebuildDomain() {
-  domain = buildDomain(grid, { minSIC: num('min-sic'), marginKm: num('margin'), minLat: num('min-lat') });
+  if (isFunnel()) {
+    try {
+      domain = buildFunnel({
+        topWidth: num('funnel-top') * 1e3, height: num('funnel-height') * 1e3,
+        noseLength: num('funnel-nose-length') * 1e3, noseWidth: num('funnel-nose-width') * 1e3,
+        iceDepth: num('funnel-depth') * 1e3, conc: num('funnel-conc') / 100, thick: num('funnel-thick'),
+      });
+      $('map-note').textContent = '';
+    } catch (err) {
+      $('map-note').textContent = `Funnel: ${err.message}`;
+      return;
+    }
+  } else {
+    if (!grid) return;                          // data not loaded yet
+    domain = buildDomain(grid, { minSIC: num('min-sic'), marginKm: num('margin'), minLat: num('min-lat') });
+  }
   const s = domain.stats;
   $('domain-stats').innerHTML = list([
     ['Domain area', fmt(s.areaKm2 / 1e3, 'thousand km²')],
-    ['Ice area (SIC > threshold)', fmt(s.iceAreaKm2 / 1e3, 'thousand km²')],
+    [isFunnel() ? 'Initial ice area' : 'Ice area (SIC > threshold)', fmt(s.iceAreaKm2 / 1e3, 'thousand km²')],
     ['Closed boundary', fmt(s.closedKm, 'km')],
     ['Open boundary', fmt(s.openKm, 'km')],
     ['Boundary rings (outer + islands)', s.rings],
@@ -113,7 +139,7 @@ function rebuildDomain() {
 
 function rebuildMesh() {
   mesh = generateMesh(domain, { h: num('resolution') * 1000, seed: num('seed') });
-  map.setData(grid, domain, coast, mesh);
+  map.setData(isFunnel() ? null : grid, domain, isFunnel() ? null : coast, mesh);
   const s = mesh.stats;
   $('mesh-stats').innerHTML = list([
     ['Nodes', fmt(s.nodes)],
@@ -132,7 +158,8 @@ function rebuildMesh() {
 function restart() {
   if (!mesh) return;
   stop();
-  const ice = initialIce(mesh, sic0, sit0, { hMin: num('h-min'), sicFull: num('sic-full') });
+  const ice = isFunnel() ? funnelIce(mesh, domain)
+    : initialIce(mesh, sic0, sit0, { hMin: num('h-min'), sicFull: num('sic-full') });
   const { x, y, bnd, tri, rings, h } = mesh;
   worker.postMessage({
     type: 'init', mesh: { x, y, bnd, tri, rings, h }, ice,
@@ -200,7 +227,14 @@ $('run').addEventListener('click', run);
 $('stop').addEventListener('click', stop);
 $('restart').addEventListener('click', restart);
 
-for (const id of ['min-sic', 'margin', 'min-lat']) $(id).addEventListener('change', rebuildDomain);
+for (const id of ['min-sic', 'margin', 'min-lat', 'funnel-top', 'funnel-height', 'funnel-nose-length',
+  'funnel-nose-width', 'funnel-depth', 'funnel-conc', 'funnel-thick']) $(id).addEventListener('change', rebuildDomain);
+$('setup').addEventListener('change', () => {
+  $('resolution').value = isFunnel() ? 5 : 20;  // each setup's usual resolution, km
+  showSetup();
+  map.reset();
+  rebuildDomain();
+});
 for (const id of ['resolution', 'seed']) $(id).addEventListener('change', rebuildMesh);
 for (const id of ['h-min', 'sic-full']) $(id).addEventListener('change', restart);
 for (const id of ['wind-speed', 'wind-dir', 'ca', 'cw', 'turn', 'dt', 'steps-per-frame', 'max-pile', 'threads',
@@ -271,9 +305,13 @@ for (const [id, layer] of LAYER_BOXES) {
 
 // position under the cursor
 $('map').addEventListener('mousemove', e => {
-  if (!grid) return;
   const r = e.currentTarget.getBoundingClientRect();
   const [x, y] = map.toModel(e.clientX - r.left, e.clientY - r.top);
+  if (isFunnel()) {
+    $('probe').textContent = mesh ? `x ${fmt(x / 1e3, 'km')}, y ${fmt(y / 1e3, 'km')} · ${mesh.inside(x, y) ? 'in domain' : 'outside domain'}` : '';
+    return;
+  }
+  if (!grid) return;
   const [fi, fj] = grid.ij(x, y);
   const i = Math.round(fi), j = Math.round(fj);
   if (i < 0 || j < 0 || i >= grid.nx || j >= grid.ny) { $('probe').textContent = ''; return; }
@@ -286,17 +324,19 @@ $('map').addEventListener('mousemove', e => {
 $('map').addEventListener('mouseleave', () => { $('probe').textContent = ''; });
 
 // --- load data ------------------------------------------------------------------
+showSetup();
+if (isFunnel()) rebuildDomain();                // needs no data
 try {
   [grid, sic0, sit0] = await Promise.all([
     loadGrid(FILES.domainSIC), loadGrid(FILES.initSIC), loadThickness(FILES.initSIT),
   ]);
   coast = contour(Uint8Array.from(grid.sic, v => v === LAND), grid.nx, grid.ny, grid);
-  $('map-note').textContent = '';
-  $('credit').textContent = `Domain: OSI SAF SIC CDR ${grid.date}. Initial ice: OSI SAF SIC ICDR (AMSR) ${sic0.date}, ` +
+  arcticCredit = `Domain: OSI SAF SIC CDR ${grid.date}. Initial ice: OSI SAF SIC ICDR (AMSR) ${sic0.date}, ` +
     `AWI CS2SMOS thickness ${sit0.period}. SIC copyright EUMETSAT.`;
   $('init-source').textContent = `Concentration: OSI SAF ${sic0.date}. Thickness: CS2SMOS ${sit0.period}.`;
-  rebuildDomain();
+  showSetup();
+  if (!isFunnel()) { $('map-note').textContent = ''; rebuildDomain(); }
 } catch (err) {
-  $('map-note').textContent = `Could not load data: ${err.message}`;
+  if (!isFunnel()) $('map-note').textContent = `Could not load data: ${err.message}`;
   console.error(err);
 }

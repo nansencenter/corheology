@@ -25,10 +25,11 @@ export function createMap(canvas) {
   const user = { zoom: 1, center: [0, 0] };
   const ZOOM_MIN = 0.5, ZOOM_MAX = 200;
 
+  // g: satellite grid (null for idealised setups, see geo/idealized.js)
   function setData(g, d, coastRings, m) {
-    if (g !== grid) { grid = g; sicImage = makeSicImage(g); }
+    if (g !== grid) { grid = g; sicImage = g ? makeSicImage(g) : null; landOnly = null; }
     domain = d; coast = coastRings; mesh = m;
-    maskImage = makeMaskImage(g, d.mask);
+    maskImage = g ? makeMaskImage(g, d.mask) : null;
     draw();
   }
 
@@ -36,9 +37,12 @@ export function createMap(canvas) {
   function setModel(state) { model = state; draw(); }
 
   const R_FIT = -fromLatLon(62, 0)[1];     // whole view: a little beyond 65N
+  // half-size of the whole view: the Arctic, or an idealised domain (centred on 0, 0)
+  const fitR = () => (domain?.extent
+    ? 0.6 * Math.max(domain.extent.x1 - domain.extent.x0, domain.extent.y1 - domain.extent.y0) : R_FIT);
   function fit() {
     const { width, height } = canvas.getBoundingClientRect();
-    view.scale = Math.min(width, height) / (2 * R_FIT) * user.zoom;
+    view.scale = Math.min(width, height) / (2 * fitR()) * user.zoom;
     view.cx = width / 2 - user.center[0] * view.scale;
     view.cy = height / 2 + user.center[1] * view.scale;
   }
@@ -66,17 +70,29 @@ export function createMap(canvas) {
     visibleBox(width, height);
     ctx.fillStyle = `rgb(${C.ocean})`;
     ctx.fillRect(0, 0, width, height);
-    if (!grid) return;
+    if (!grid && !domain) return;
 
-    const left = sx(grid.x0 - grid.dx / 2), top = sy(grid.y0 + grid.dx / 2);
-    const size = grid.nx * grid.dx * view.scale;
-    ctx.imageSmoothingEnabled = false;
-    if (layers.sic) ctx.drawImage(sicImage, left, top, size, size);
-    else ctx.drawImage(makeLandOnly(), left, top, size, size);
-    if (layers.domain) ctx.drawImage(maskImage, left, top, size, size);
-
-    if (layers.graticule) drawGraticule();
-    path(coast, C.coast, 1);
+    if (grid) {
+      const left = sx(grid.x0 - grid.dx / 2), top = sy(grid.y0 + grid.dx / 2);
+      const size = grid.nx * grid.dx * view.scale;
+      ctx.imageSmoothingEnabled = false;
+      if (layers.sic) ctx.drawImage(sicImage, left, top, size, size);
+      else ctx.drawImage(makeLandOnly(), left, top, size, size);
+      if (layers.domain) ctx.drawImage(maskImage, left, top, size, size);
+      if (layers.graticule) drawGraticule();
+      path(coast, C.coast, 1);
+    } else if (layers.domain) {
+      // idealised setup: water outside the domain shaded, as on the Arctic map
+      // (closed walls are drawn with the boundary)
+      ctx.fillStyle = 'rgba(10, 40, 70, 0.47)';
+      ctx.beginPath();
+      ctx.rect(0, 0, width, height);
+      for (const r of domain.rings) {
+        r.pts.forEach(([x, y], k) => (k ? ctx.lineTo(sx(x), sy(y)) : ctx.moveTo(sx(x), sy(y))));
+        ctx.closePath();
+      }
+      ctx.fill('evenodd');
+    }
     if (model && FIELDS[layers.field]) drawField(FIELDS[layers.field]);
     if (mesh && layers.mesh) drawMesh(model ?? mesh);
     if (layers.boundary) (mesh ? drawMeshBoundary() : drawBoundary());
@@ -306,7 +322,7 @@ export function createMap(canvas) {
   }
   // keep the view centre within the map
   function clampCenter() {
-    const r = 1.5 * R_FIT;
+    const r = 1.5 * fitR();
     user.center = user.center.map(v => Math.max(-r, Math.min(r, v)));
   }
   function reset() { user.zoom = 1; user.center = [0, 0]; redraw(); }

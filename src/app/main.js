@@ -37,7 +37,8 @@ const list = rows => rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')
 
 // --- rheology tab, built from the registry ----------------------------------
 $('rheology').innerHTML = RHEOLOGIES.map(r => `<option value="${r.id}">${r.name}</option>`).join('');
-let rheology = RHEOLOGIES[0];
+let rheology = byId('bbm');                         // the default
+$('rheology').value = rheology.id;
 const rheologyValues = {};
 
 function showRheology() {
@@ -62,6 +63,7 @@ showRheology();
 
 // --- state ------------------------------------------------------------------
 const map = createMap($('map'));
+map.layers.field = $('field').value;
 let grid, sic0, sit0, domain, coast, mesh;
 let running = false, ready = false;
 let autorun = location.hash === '#run'; // link straight to a running model

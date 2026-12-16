@@ -2,7 +2,7 @@
 html, body { height: 100%; margin: 0; }
 body {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 340px;
+  grid-template-columns: minmax(0, 1fr) 400px;
   grid-template-rows: 100%;
   transition: grid-template-columns .2s ease, grid-template-rows .2s ease;
   overflow: hidden;

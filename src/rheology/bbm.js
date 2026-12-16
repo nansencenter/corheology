@@ -93,13 +93,13 @@ export default {
     lref: { value: 0.1, min: 0.01, max: 10, step: 0.01, unit: 'm', label: 'Reference length scale l_ref' },
     mu: { value: 0.7, min: 0, max: 2, step: 0.05, label: 'Internal friction coefficient μ' },
     Nref: { value: 1e10, min: 1e6, max: 1e12, step: 1e9, unit: 'Pa', label: 'Compressive stress limit at the reference scale N_ref' },
-    heal: { value: 15, min: 0.1, max: 1000, step: 1, unit: 'days', label: 'Healing time t_h' },
+    heal: { value: 5, min: 0.1, max: 1000, step: 1, unit: 'days', label: 'Healing time t_h' },
     slowDamage: { value: 1, min: 0, max: 1, step: 1, label: 'Damage over t_d (1: as the neXtSIM code; 0: at once, Ólason 2026)' },
-    nsub: { value: 120, min: 0, max: 5000, step: 10, label: 'Sub-steps per time step (0: automatic, from the Courant number)' },
+    nsub: { value: 200, min: 0, max: 5000, step: 10, label: 'Sub-steps per time step (0: automatic, from the Courant number)' },
     courant: { value: 0.5, min: 0.05, max: 2, step: 0.05, label: 'Sub-step Courant number (automatic sub-steps)' },
   },
 
-  // A fixed number of sub-steps (nsub, as neXtSIM: 120), or, with nsub = 0,
+  // A fixed number of sub-steps (nsub; neXtSIM uses 120), or, with nsub = 0,
   // enough for an elastic wave to cross at most `courant` of any element per
   // sub-step. The automatic count is cautious: water drag and damage damp the
   // elastic waves, and 120 sub-steps of a 15 min step are stable on the

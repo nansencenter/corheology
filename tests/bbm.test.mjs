@@ -152,9 +152,9 @@ test('BBM: the ridging threshold Pmax uses the effective thickness (as the neXtS
   assert.ok(Math.abs(r - s0 * lambda / (lambda + dt * (1 + slab / s0))) > 1e-6 * Math.abs(r));
 });
 
-test('BBM: a fixed number of sub-steps by default (as neXtSIM: 120)', () => {
+test('BBM: a fixed number of sub-steps by default (200)', () => {
   const F = a => Float64Array.from(a), state = bbm.createState(1, p);
-  assert.equal(bbm.substeps({ dt: 900, p, ne: 1, alt: F([1e3]), c: F([1]), h: F([1]), hm: F([1]), state }), 120);
+  assert.equal(bbm.substeps({ dt: 900, p, ne: 1, alt: F([1e3]), c: F([1]), h: F([1]), hm: F([1]), state }), 200);
 });
 
 test('BBM, automatic sub-steps: elastic waves resolved in the smallest stiff element', () => {

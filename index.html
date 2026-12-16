@@ -52,7 +52,7 @@
       <label for="dt">Time step, s</label>
       <input id="dt" type="number" value="900" min="10" max="7200" step="10">
       <label for="steps-per-frame">Time steps per screen update</label>
-      <input id="steps-per-frame" type="number" value="4" min="1" max="200" step="1">
+      <input id="steps-per-frame" type="number" value="10" min="1" max="200" step="1">
       <label for="max-pile">Free drift: largest slab thickness from pile-up, m</label>
       <input id="max-pile" type="number" value="20" min="2" max="100" step="1">
       <p class="hint">Without internal stress nothing stops ice squeezing into the coast. A node stops when moving it would make the slab thickness (effective thickness / concentration) in a triangle larger than this.</p>
@@ -63,9 +63,9 @@
     </section>
     <section class="tab" id="tab-forcing" hidden>
       <label for="wind-speed">Wind speed, m/s</label>
-      <input id="wind-speed" type="number" value="10" min="0" max="30" step="0.5">
+      <input id="wind-speed" type="number" value="4" min="0" max="30" step="0.5">
       <label for="wind-dir">Wind direction on the map, ° clockwise from up (blowing towards)</label>
-      <input id="wind-dir" type="number" value="0" min="0" max="359" step="1">
+      <input id="wind-dir" type="number" value="180" min="0" max="359" step="1">
       <p class="hint">Uniform and constant. Up on the map points from the North Pole towards Bering Strait, down towards Fram Strait. The wind arrow below the tabs sets the same values.</p>
       <h2>Drag</h2>
       <label for="ca">Air drag coefficient C<sub>a</sub>, ×10⁻³</label>
@@ -88,7 +88,7 @@
       <dl id="domain-stats"></dl>
       <h2>Mesh</h2>
       <label for="resolution">Resolution (mean edge length), km</label>
-      <input id="resolution" type="number" value="50" min="10" max="200" step="5">
+      <input id="resolution" type="number" value="20" min="10" max="200" step="5">
       <label for="seed">Random seed for node placement</label>
       <input id="seed" type="number" value="1" min="1" step="1">
       <dl id="mesh-stats"></dl>
@@ -121,7 +121,7 @@
         <option value="shear">Shear strain rate</option>
         <option value="normal">Normal stress σN</option>
         <option value="shearStress">Shear stress τ</option>
-        <option value="damage">Damage (BBM)</option>
+        <option value="damage" selected>Damage (BBM)</option>
         <option value="none">None</option>
       </select>
       <label class="check"><input type="checkbox" id="show-arrows" checked> Drift arrows</label>

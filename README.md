@@ -41,10 +41,10 @@ code, try a new sea-ice rheology, and propose it through a pull request.
      as Ólason et al., 2026, describe); the ridging threshold uses the
      effective thickness; ice in lower concentration heals more slowly; and
      there is no stress where the concentration is 10% or less. Without
-     thermodynamics, the healing time is a constant (15 days). Stiff
-     rheologies are stepped with sub-steps: for BBM 120 per time step, as in
-     neXtSIM, or (setting 0) automatically, short enough for elastic waves
-     to cross the smallest triangle. Nodes move with the mean velocity over the
+     thermodynamics, the healing time is a constant (5 days by default). Stiff
+     rheologies are stepped with sub-steps: for BBM 200 per time step by
+     default (neXtSIM uses 120), or (setting 0) automatically, short
+     enough for elastic waves to cross the smallest triangle. Nodes move with the mean velocity over the
      sub-steps, as in neXtSIM, and the deformation shown comes from that
      motion; the velocity after the last sub-step rings with elastic waves.
 - **Domain.** Built from a satellite sea-ice concentration (SIC) map: water
@@ -53,7 +53,7 @@ code, try a new sea-ice rheology, and propose it through a pull request.
   ice cannot pass and piles up against it. Where it meets water the boundary is
   **open**: ice leaves the domain and disappears. The threshold, margin and
   latitude can be changed in the Mesh tab.
-- **Mesh.** The domain outline is resampled to the mesh resolution (50 km by
+- **Mesh.** The domain outline is resampled to the mesh resolution (20 km by
   default), the interior is filled with randomly placed (Poisson-disk) nodes so
   the mesh has no preferred directions, and the nodes are joined by Delaunay
   triangulation. Each boundary edge is closed (land) or open (water).
@@ -172,7 +172,7 @@ Done:
   stress scaled with the area change.
 - Closer to the neXtSIM code, step 4: nodes move with the mean velocity over
   the sub-steps; deformation is computed from it. A fixed number of BBM
-  sub-steps (120, as in neXtSIM) by default.
+  sub-steps (120 in neXtSIM; 200 here by default).
 
 Next: contributor tools.
 

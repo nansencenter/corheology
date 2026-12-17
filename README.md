@@ -12,18 +12,17 @@ code, try a new sea-ice rheology, and propose it through a pull request.
 ## The model
 
 - **Lagrangian ice.** The ice is a cloud of points that move with the ice and are
-  connected into a triangular mesh, as in [neXtSIM](https://github.com/nextsimhub).
+  connected into a triangular mesh, as in [neXtSIM](https://github.com/nansencenter/nextsim).
 - **Momentum equation (simplified).** In the slab form of the neXtSIM code,
   per unit area: `m du/dt = τ_air + τ_water − m f k × u + ∇·(σ h)`, where m
   is the slab mass ρ h/c (h the effective thickness, c the concentration) and
   the drag is not multiplied by c. The terms are wind stress, water drag
   (ocean currents are zero for now), the Coriolis force and internal stress.
   Nodes with no ice around are not solved; their velocities are smoothed out
-  from the ice, as in neXtSIM. Stress scales with each triangle's change of
-  area, like c and h, as in the neXtSIM code. Water drag is turned by the ocean
+  from the ice. Stress scales with each triangle's change of
+  area, like c and h. Water drag is turned by the ocean
   turning angle (20°). Drag coefficients (air 2.125 × 10⁻³, water
-  6.1625 × 10⁻³) and air density (1.22 kg/m³) are those of neXtSIM's
-  operational 10 km runs with ECMWF winds; all can be changed in the Forcing
+  6.1625 × 10⁻³) and air density (1.22 kg/m³); all can be changed in the Forcing
   tab. Sea-surface tilt and landfast-ice grounding are not included.
 - **Rheology.** The internal stress σ comes from a pluggable rheology module:
   1. Free drift (no internal stress)
@@ -32,20 +31,21 @@ code, try a new sea-ice rheology, and propose it through a pull request.
      Mohr–Coulomb envelope, and healing. Equations from Ólason et al. (2026,
      GMD, Sect. 3.3). Parameters from neXtSIM's operational 10 km
      configuration (concentration exponent C = 30, ridging strength
-     P* = 7 kPa, cohesion c_ref = 1.35 MPa), otherwise neXtSIM's defaults
-     (Ólason et al., 2022, JAMES), with internal friction μ = 0.7. As in
-     neXtSIM, cohesion scales as √(l_ref / R) with R = √(mean triangle area)
-     (6.75 km on the 10 km mesh). As in the neXtSIM code, damage grows over
+     P* = 7 kPa, cohesion c_ref = 1.35 MPa), otherwise defaults from 
+     (Ólason et al., 2022, JAMES), with internal friction μ = 0.7. Cohesion scales
+     as √(l_ref / R) with R = √(mean triangle area)
+     (6.75 km on the 10 km mesh). Damage grows over
      the time t_d an elastic shear wave takes to cross the triangle, so the
      stress returns to the envelope over several sub-steps (option: at once,
-     as Ólason et al., 2026, describe); the ridging threshold uses the
+     as Ólason et al., 2026); the ridging threshold uses the
      effective thickness; ice in lower concentration heals more slowly; and
      there is no stress where the concentration is 10% or less. Without
      thermodynamics, the healing time is a constant (5 days by default). Stiff
      rheologies are stepped with sub-steps: for BBM 200 per time step by
-     default (neXtSIM uses 120), or (setting 0) automatically, short
-     enough for elastic waves to cross the smallest triangle. Nodes move with the mean velocity over the
-     sub-steps, as in neXtSIM, and the deformation shown comes from that
+     default, or (setting 0) automatically, short
+     enough for elastic waves to cross the smallest triangle. Nodes move
+     with the mean velocity over the
+     sub-steps, and the deformation shown comes from that
      motion; the velocity after the last sub-step rings with elastic waves.
 - **Idealised setup.** The Mesh tab offers an idealised funnel instead of
   the Arctic: by default 400 km wide at the top, 500 km high, narrowing into
@@ -148,43 +148,9 @@ python3 -m http.server 8000
 # then open http://localhost:8000
 ```
 
-## Status
+## Visit statistics
 
-Done:
-- Stage 0: repository skeleton and page layout.
-- Stage 1: Arctic map from the SIC grid, coastline, model domain with closed
-  (land) and open (water) boundaries.
-- Stage 2: triangular mesh of the domain (about 6,200 nodes at 50 km).
-- Stage 3: momentum equation, free drift, closed and open boundaries,
-  initial ice from satellite data, live drawing while the model runs.
-- Stage 4: local remeshing with conservative transfer of ice.
-- Stage 5a: sub-stepping. A rheology can ask for N sub-steps per time step:
-  strain rate, stress and velocities are then updated N times on the same mesh
-  before the nodes move (needed for the explicit BBM scheme).
-- Stage 5b: BBM elastic and viscous stress with resistance to ridging (no
-  damage yet). Display of divergence and shear strain rates, normal stress σN
-  and shear stress τ.
-- Stage 5c: BBM damage on the Mohr–Coulomb envelope (with a cap at high
-  compression), healing, and a damage map in the Display tab.
-- Speed: per-step terms of BBM computed once per step, spatial numbering of
-  the mesh, and threads for the sub-steps.
-- Closer to the neXtSIM code, step 1: parameters, drag coefficients and air
-  density of neXtSIM's operational 10 km configuration, ocean turning angle,
-  and cohesion scaled with √(mean triangle area).
-- Closer to the neXtSIM code, step 2 (BBM): damage over t_d, ridging
-  threshold with the effective thickness, healing slowed by low
-  concentration, no stress at or below 10% concentration.
-- Closer to the neXtSIM code, step 3: momentum equation in slab form (node
-  mass, drag, internal force), open-water velocities smoothed from the ice,
-  stress scaled with the area change.
-- Closer to the neXtSIM code, step 4: nodes move with the mean velocity over
-  the sub-steps; deformation is computed from it. A fixed number of BBM
-  sub-steps (120 in neXtSIM; 200 here by default).
-- Idealised funnel setup (Mesh tab), without satellite data.
-
-Next: contributor tools.
-
-**Visit statistics.** The GitHub Pages site counts visits with
+The GitHub Pages site counts visits with
 [Umami](https://umami.is) (cloud), without cookies or personal data: page
 views, unique visitors (from a daily rotating hash), where visitors come
 from, browser and country, time on the page (a small event every 2 minutes

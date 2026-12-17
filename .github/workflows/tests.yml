@@ -1,0 +1,27 @@
+# Runs the model's checks (node --test tests/) on every pull request and on
+# every push to main. They load all rheologies, check free drift against the
+# analytic solution, ice conservation, remeshing, BBM, threads and the
+# idealised funnel. No packages to install: plain Node.
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+      - name: Syntax of all browser modules
+        run: for f in $(git ls-files 'src/*.js' coi-sw.js); do node --check "$f" || exit 1; done
+      - name: Tests
+        run: node --test tests/

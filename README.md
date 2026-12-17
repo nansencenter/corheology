@@ -205,6 +205,9 @@ template). The model may run a rheology on several threads at once, each on
 its own range of triangles, so treat each triangle on its own and keep all
 memory in the state or `ctx.work`. Rheologies listed in `index.js` can use
 threads; others run on one thread. Run `node --test tests/` before submitting.
+The same checks run automatically on every pull request (GitHub Actions), and
+the pull request form asks for a short description, the paper the equations
+come from, and a screenshot with a Copy link of the settings.
 
 ## License
 

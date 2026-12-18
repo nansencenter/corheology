@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "Corheology: Lagrangian sea-ice dynamics in the browser"
+type: software
+authors:
+  - family-names: Korosov
+    given-names: Anton
+version: v1.0
+date-released: 2026-12-18
+doi: 10.5281/zenodo.25374711
+license: MIT
+repository-code: "https://github.com/nansencenter/corheology"
+url: "https://nansencenter.github.io/corheology/"
+keywords:
+  - sea ice
+  - rheology
+  - brittle Bingham-Maxwell
+  - Lagrangian model
+  - finite elements

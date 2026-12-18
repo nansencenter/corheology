@@ -174,15 +174,20 @@ All grids are 25 km EASE2 north (Lambert azimuthal equal-area), cropped to
 
 - `data/sic_19980315.json`: sea-ice concentration, 15 March 1998, EUMETSAT
   OSI SAF climate data record v3 (OSI-450-a, doi:10.15770/EUM_SAF_OSI_0013).
-  Defines the model domain. Copyright EUMETSAT.
+  Defines the model domain. Copyright EUMETSAT. Licence (from the product's
+  metadata): free of charge for every user; "Copyright EUMETSAT" must be shown
+  with any product displayed (the page does so); no warranty.
 - `data/sic_20261101.json`: sea-ice concentration, 1 November 2026, EUMETSAT
   OSI SAF interim climate data record v3, AMSR series (OSI-438-a). Initial
-  concentration. Copyright EUMETSAT.
+  concentration. Copyright EUMETSAT. Licence: CC BY 4.0
+  (https://creativecommons.org/licenses/by/4.0/).
 - `data/sit_20261101.json`: sea-ice thickness, 1–7 November 2026, AWI CS2SMOS
   v3.00 (CryoSat-2, Sentinel-3A/B and SMOS), averaged from 12.5 km. Initial
   thickness. The satellite pole hole is filled by linear interpolation from the
   surrounding cells. Ricker et al. (2017), The Cryosphere, 11, 1607–1623,
-  doi:10.5194/tc-11-1607-2017.
+  doi:10.5194/tc-11-1607-2017. Credit: Alfred-Wegener-Institut (AWI). The
+  product's metadata state no licence; for its terms of use, contact
+  cs2smos-support@awi.de (the publisher contact in the metadata).
 
 To use another date, download the file from https://osi-saf.eumetsat.int/products/osi-450-a
 and convert it (needs `ncdump` from the NetCDF tools):
@@ -208,6 +213,13 @@ threads; others run on one thread. Run `node --test tests/` before submitting.
 The same checks run automatically on every pull request (GitHub Actions), and
 the pull request form asks for a short description, the paper the equations
 come from, and a screenshot with a Copy link of the settings.
+
+## How to cite
+
+Anton Korosov. (2026). nansencenter/corheology: Corheology v1.0 (Version v1.0)
+[Computer software]. Zenodo. https://doi.org/10.5281/zenodo.25374711
+
+The same is in `CITATION.cff` ("Cite this repository" on GitHub).
 
 ## License
 

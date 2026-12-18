@@ -1,6 +1,6 @@
-# corheology
+# Corheology
 
-Welcome! **corheology** is a Lagrangian sea-ice dynamics model that runs entirely
+Welcome! **Corheology** is a Lagrangian sea-ice dynamics model that runs entirely
 in your web browser. There is nothing to install or compile: open the page and the
 simulation runs on your own computer, drawing the results as it computes them.
 
@@ -8,6 +8,13 @@ simulation runs on your own computer, drawing the results as it computes them.
 
 The project is meant to be developed together. Colleagues anywhere can read the
 code, try a new sea-ice rheology, and propose it through a pull request.
+
+Open the page with `#run` at the end of the address to start the model
+straight away. **Copy link** (top left of the map) copies a link with the
+current settings, those that differ from the defaults, for example
+`…/corheology/#heal=15&wind-speed=8&field=shear`; add `&run` to start the
+model when the link is opened. The settings travel after `#`, so this works
+on a static host.
 
 ## The model
 
@@ -97,20 +104,6 @@ code, try a new sea-ice rheology, and propose it through a pull request.
 - **Not yet included.** Thermodynamics, ocean currents and realistic atmospheric
   forcing will come later.
 
-## Notation
-
-| Symbol | In the code | Meaning |
-|---|---|---|
-| A | `c` | ice concentration, 0–1 |
-| h | `h` | effective thickness: ice volume per unit area, m (conserved as h × area) |
-| H = h / A | `h / c` | slab thickness: thickness of the ice itself, m |
-| σ | `sxx, syy, sxy` | internal stress, Pa; σN = (σ11 + σ22)/2 (negative: compression), τ = √(¼(σ11 − σ22)² + σ12²) |
-| ε̇ | `exx, eyy, exy` | strain rate, 1/s, with ε̇12 = ½(∂u/∂y + ∂v/∂x) |
-| d | `d` | damage, 0–1 (BBM) |
-
-The map shows the effective thickness. The CS2SMOS input is slab thickness and
-is converted to h = A × H when the model starts.
-
 ## Code layout
 
 The code is split into blocks that can be changed independently:
@@ -147,25 +140,6 @@ double-click. Serve the folder instead:
 python3 -m http.server 8000
 # then open http://localhost:8000
 ```
-
-## Visit statistics
-
-The GitHub Pages site counts visits with
-[Umami](https://umami.is) (cloud), without cookies or personal data: page
-views, unique visitors (from a daily rotating hash), where visitors come
-from, browser and country, time on the page (a small event every 2 minutes
-while the page is in view), and which features are used (Run, Copy link,
-setup, rheology). Settings and model data are not sent, nor the part of the
-address after `#`. Browsers that ask not to be tracked are not counted, nor
-copies of the page run elsewhere. The script is kept in `src/vendor/umami.js`
-so that it loads on the cross-origin isolated page.
-
-Open the page with `#run` at the end of the address to start the model
-straight away. **Copy link** (top left of the map) copies a link with the
-current settings, those that differ from the defaults, for example
-`…/corheology/#heal=15&wind-speed=8&field=shear`; add `&run` to start the
-model when the link is opened. The settings travel after `#`, so this works
-on a static host.
 
 ## Data
 

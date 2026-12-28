@@ -7,6 +7,7 @@ import { makeThickness } from '../src/geo/field.js';
 import { buildDomain } from '../src/geo/domain.js';
 import { generateMesh } from '../src/mesh/generate.js';
 import { GAP } from '../src/mesh/outline.js';
+import { triangulate } from '../src/mesh/voronoi.js';
 import { WATER } from '../src/mesh/renode.js';
 import { initialIce } from '../src/model/init.js';
 import { createModel } from '../src/model/model.js';
@@ -29,7 +30,10 @@ function model(flow, { right = 'closed', c = 1, ...opts } = {}) {
   });
   return createNodalModel(mesh, { c: conc, h: conc }, mesh.inside, free, { h, flow, ...opts });
 }
-const run = (m, steps, forcing) => { for (let k = 0; k < steps; k++) m.step(dt, forcing); return m; };
+const run = (m, steps, forcing) => {
+  for (let k = 0; k < steps; k++) { m.step(dt, forcing); assert.ok(m.state.mesh.kept, `step ${k}: the triangulation is kept`); }
+  return m;
+};
 
 // a flow that turns the ice around (X, X), by the angle a(r) per step at the distance r
 const turning = (X, a) => (x, y) => {
@@ -307,7 +311,12 @@ test('ten days on the Arctic: fixed domain, good spacing, conserved ice, and map
   const s0 = n.stats(), { no } = n.outline, x0 = n.state.x.slice(0, no), y0 = n.state.y.slice(0, no);
   for (let k = 0; k < 960; k++) {
     n.step(900, wind); e.step(900, wind, {});
-    assert.ok(Math.abs(n.state.mesh.total / n.outline.area - 1) < 1e-12, `step ${k}: domain area`);
+    const { x, y, mesh: { total, area, kept } } = n.state;
+    assert.ok(Math.abs(total / n.outline.area - 1) < 1e-12, `step ${k}: domain area`);
+    assert.ok(kept, `step ${k}: the triangulation is kept`);
+    if (k % 10) continue;
+    const anew = triangulate(x, y, n.outline).area;
+    assert.ok(area.every((A, i) => Math.abs(A - anew[i]) < 1e-9 * h * h), `step ${k}: cells as in a new triangulation`);
   }
   const s = checkBudget(n, s0), { x, y, a, V, mesh: { nb } } = n.state;
   assert.deepEqual([x.slice(0, no), y.slice(0, no)], [x0, y0], 'the outline does not move');

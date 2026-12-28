@@ -1,10 +1,11 @@
 // Voronoi cells of the nodes inside a fixed outline, for the nodal scheme
 // (model/nodal.js).
 //
-// The nodes are joined by a Delaunay triangulation, made anew every time step.
-// It is only a helper: it tells which nodes are neighbours, and gives the area
-// of each node's Voronoi cell, the part of the domain closer to this node than
-// to any other. Nothing is stored on triangles.
+// The nodes are joined by a Delaunay triangulation. It is only a helper: it tells
+// which nodes are neighbours, and gives the area of each node's Voronoi cell, the
+// part of the domain closer to this node than to any other. Nothing is stored on
+// triangles. From step to step only the few edges that need it are changed
+// (flips.js).
 //
 // Cell areas. A triangle P, Q, R gives corner P the share
 //
@@ -23,67 +24,76 @@
 // Outline. A Delaunay triangulation does not know the coast: it can join nodes
 // across narrow land and leave out a piece of coast. Missing outline edges are
 // put back by flipping the edges that cross them (Sloan, 1993, Adv. Eng.
-// Softw. 17, 29–42), and edges around them are flipped until they are Delaunay
-// again (a constrained Delaunay triangulation).
+// Softw. 17, 29–42). The triangles inside the domain are kept, and their edges
+// flipped until they are Delaunay again (a constrained Delaunay triangulation).
 
 import Delaunator from '../vendor/delaunator.js';
 import { orient2d } from '../vendor/orient2d.js';
-import { nodeNeighbours } from '../numerics/fem.js';
 import { OPEN } from './generate.js';
+import { next, prev, flip, makeDelaunay, moveNodes } from './flips.js';
 
-// Triangles between outline nodes only, with a smaller area than this (× h²),
-// are dropped: three nodes on a straight coast, with no area but for rounding.
-const NO_AREA = 1e-6;
-
-// half-edges, as in Delaunator: half-edge e runs from node T[e] to T[next(e)]
-// in triangle ⌊e / 3⌋; H[e] is its twin in the neighbouring triangle, or −1
-const next = e => (e % 3 === 2 ? e - 2 : e + 1);
-const prev = e => (e % 3 === 0 ? e + 2 : e - 1);
-
-// Triangulate the nodes (x, y), outline nodes first (see outline.js). Returns
-//   tri      node numbers, 3 per triangle inside the domain, counter-clockwise
-//   nb       neighbours of each node: { start, list } (see numerics/fem.js)
+// Triangulate the nodes (x, y), outline nodes first (see outline.js). `old`: a
+// triangulation of the same nodes, at other places, to start from. Without it, or
+// if the nodes have moved too far, everything is made anew. Returns
+//   tri, twin   the triangles inside the domain, as half-edges (see flips.js): tri
+//               has the node numbers, 3 per triangle, counter-clockwise
+//   nb       neighbours of each node: list[q] for start[i] ≤ q < start[i + 1]
 //   area     area of each node's cell, m²
 //   openNb   per node: 1 if a neighbour is on the open boundary
 //   total    sum of the triangles' areas, m²
-//   T, H, keep   all triangles as half-edges, and which are inside the domain
-//   share    per half-edge e: the share of node T[e]'s cell in triangle ⌊e / 3⌋, m²
-export function triangulate(x, y, outline) {
-  const n = x.length, { no, h } = outline;
-  const xy = new Float64Array(2 * n);
+//   share    per half-edge e: the share of node tri[e]'s cell in the triangle, m²
+//   kept     true if it was made from `old`, false if anew
+export function triangulate(x, y, outline, old = null) {
+  const moved = old && moveNodes(old, x, y), { tri, twin } = moved ?? newTriangles(x, y, outline);
+  const n = x.length, area = new Float64Array(n), openNb = new Uint8Array(n);
+  const share = new Float64Array(tri.length), w = new Float64Array(3);
+  const isOpen = i => i < outline.no && outline.type[i] === OPEN;
+  let total = 0;
+  for (let e = 0; e < tri.length; e += 3) {
+    const a = tri[e], b = tri[e + 1], c = tri[e + 2];
+    total += shares(x, y, a, b, c, twin[e + 1] < 0, twin[e + 2] < 0, twin[e] < 0, w);
+    share[e] = w[0]; share[e + 1] = w[1]; share[e + 2] = w[2];
+    area[a] += w[0]; area[b] += w[1]; area[c] += w[2];
+    if (isOpen(a) || isOpen(b) || isOpen(c)) openNb[a] = openNb[b] = openNb[c] = 1;
+  }
+  return { tri, twin, nb: neighbours(tri, twin, n), area, openNb, total, share, kept: !!moved };
+}
+
+// A new triangulation { tri, twin } of the domain
+function newTriangles(x, y, outline) {
+  const n = x.length, xy = new Float64Array(2 * n);
   // y mirrored: Delaunator's triangles are then counter-clockwise on the map
   for (let i = 0; i < n; i++) { xy[2 * i] = x[i]; xy[2 * i + 1] = -y[i]; }
   const { triangles: T, halfedges: H } = new Delaunator(xy);
   restoreOutline(T, H, x, y, outline);
 
-  const keep = insideDomain(T, H, outline);
+  // the triangles inside the domain only, with new numbers
+  const inside = insideDomain(T, H, outline), number = new Int32Array(inside.length);
   let count = 0;
-  for (let t = 0; t < keep.length; t++) {
-    if (!keep[t]) continue;
-    const a = T[3 * t], b = T[3 * t + 1], c = T[3 * t + 2];
-    if (a < no && b < no && c < no
-      && (x[b] - x[a]) * (y[c] - y[a]) - (x[c] - x[a]) * (y[b] - y[a]) < 2 * NO_AREA * h * h) keep[t] = 0;
-    else count++;
+  for (let t = 0; t < inside.length; t++) number[t] = inside[t] ? count++ : -1;
+  const tri = new Uint32Array(3 * count), twin = new Int32Array(3 * count);
+  for (let e = 0, k = 0; e < T.length; e++) {
+    if (number[(e / 3) | 0] < 0) continue;
+    const t = H[e] < 0 ? -1 : number[(H[e] / 3) | 0];
+    tri[k] = T[e]; twin[k++] = t < 0 ? -1 : 3 * t + H[e] % 3;
   }
+  makeDelaunay(x, y, tri, twin);
+  return { tri, twin };
+}
 
-  const area = new Float64Array(n), openNb = new Uint8Array(n), tri = new Uint32Array(3 * count);
-  const share = new Float64Array(T.length);
-  const isOpen = i => i < no && outline.type[i] === OPEN;
-  // is half-edge e on the outline (nothing inside the domain beyond it)?
-  const outer = e => H[e] < 0 || !keep[(H[e] / 3) | 0];
-  const w = new Float64Array(3);
-  let total = 0, k = 0;
-  for (let t = 0; t < keep.length; t++) {
-    if (!keep[t]) continue;
-    const e = 3 * t, a = T[e], b = T[e + 1], c = T[e + 2];
-    tri[k++] = a; tri[k++] = b; tri[k++] = c;
-    total += shares(x, y, a, b, c, outer(e + 1), outer(e + 2), outer(e), w);
-    share[e] = w[0]; share[e + 1] = w[1]; share[e + 2] = w[2];
-    area[a] += w[0]; area[b] += w[1]; area[c] += w[2];
-    if (isOpen(a) || isOpen(b) || isOpen(c)) openNb[a] = openNb[b] = openNb[c] = 1;
+// Neighbours { start, list } of each of the n nodes (see triangulate)
+function neighbours(tri, twin, n) {
+  const start = new Int32Array(n + 1);
+  // half-edge a → b makes b a neighbour of a; on the outline there is none back
+  for (let e = 0; e < tri.length; e++) { start[tri[e] + 1]++; if (twin[e] < 0) start[tri[next(e)] + 1]++; }
+  for (let i = 0; i < n; i++) start[i + 1] += start[i];
+  const list = new Int32Array(start[n]), fill = start.slice(0, n);
+  for (let e = 0; e < tri.length; e++) {
+    const a = tri[e], b = tri[next(e)];
+    list[fill[a]++] = b;
+    if (twin[e] < 0) list[fill[b]++] = a;
   }
-
-  return { tri, nb: nodeNeighbours(tri, n), area, openNb, total, T, H, keep, share };
+  return { start, list };
 }
 
 // Shares of the cells of nodes a, b, c in their (counter-clockwise) triangle, m²,
@@ -116,22 +126,22 @@ export function shares(x, y, a, b, c, outA, outB, outC, w) {
 // Outline nodes get no polygon (their cells are open water). To draw every line
 // once, side[k] is 1 if cell i draws the side from corner k to the next one, 0 if
 // the neighbour draws it (or if it lies on the outline).
-export function cellPolygons(x, y, { T, H, keep }, { no, from }) {
+export function cellPolygons(x, y, { tri, twin }, { no, from }) {
   const n = x.length, start = new Int32Array(n + 1);
-  const most = T.length + from.length;                     // corners: one per triangle and node, or two
+  const most = tri.length + from.length;                   // corners: one per triangle and node, or two
   const px = new Float32Array(most), py = new Float32Array(most), side = new Uint8Array(most);
   const at = new Int32Array(n).fill(-1);                   // a half-edge that starts at each node
-  for (let e = 0; e < T.length; e++) if (keep[(e / 3) | 0]) at[T[e]] = e;
+  for (let e = 0; e < tri.length; e++) at[tri[e]] = e;
   let k = 0;
   for (let i = 0; i < n; i++) {
     start[i] = k;
     if (i < no || at[i] < 0) continue;
     let e = at[i];
     do {                                                   // triangles i, a, b around the node
-      const a = T[next(e)], b = T[prev(e)], facing = next(e);
+      const a = tri[next(e)], b = tri[prev(e)];
       const ax = x[a] - x[i], ay = y[a] - y[i], bx = x[b] - x[i], by = y[b] - y[i];
       const a2 = ax * ax + ay * ay, b2 = bx * bx + by * by, d = ax * bx + ay * by;
-      if (d < 0 && (H[facing] < 0 || !keep[(H[facing] / 3) | 0])) {
+      if (d < 0 && twin[next(e)] < 0) {
         // points of outline edge a b as far from a (from b) as from the node
         const ta = a2 / (2 * (a2 - d)), tb = b2 / (2 * (b2 - d));
         px[k] = x[a] + ta * (bx - ax); py[k++] = y[a] + ta * (by - ay);
@@ -141,7 +151,7 @@ export function cellPolygons(x, y, { T, H, keep }, { no, from }) {
         px[k] = x[i] + (by * a2 - ay * b2) * q; py[k++] = y[i] + (ax * b2 - bx * a2) * q;
       }
       side[k - 1] = b < no || b > i ? 1 : 0;               // shared with cell b
-      e = H[prev(e)];
+      e = twin[prev(e)];
     } while (e !== at[i] && e >= 0);
   }
   start[n] = k;
@@ -173,7 +183,8 @@ function insideDomain(T, H, { no, edge }) {
   return inside;
 }
 
-// Put missing outline edges back into the triangulation T, H (in place).
+// Put missing outline edges back into Delaunator's triangulation T, H (in place).
+// The edges around them are then not all Delaunay.
 function restoreOutline(T, H, x, y, outline) {
   const { no, from, to } = outline, found = new Uint8Array(from.length);
   for (let e = 0; e < T.length; e++) {
@@ -181,22 +192,8 @@ function restoreOutline(T, H, x, y, outline) {
     const k = outline.edge(T[e], T[next(e)]);
     if (k >= 0) found[k] = 1;
   }
-  const changed = [];                                      // half-edges of the triangles that change
   for (let k = 0; k < from.length; k++) if (!found[k]) insertEdge(from[k], to[k]);
 
-  // flip the edges around until they are Delaunay again: the angles that face
-  // an edge add up to at most 180°, i.e. the sum of their cotangents is ≥ 0
-  for (let guard = 0; changed.length && guard < 1e4; guard++) {
-    const e = changed.pop();
-    if (H[e] < 0 || outline.edge(T[e], T[next(e)]) >= 0 || outline.edge(T[next(e)], T[e]) >= 0) continue;
-    if (cotFacing(e) + cotFacing(H[e]) < -1e-9) flip(e);
-  }
-
-  function cotFacing(e) {
-    const a = T[e], b = T[next(e)], c = T[prev(e)];
-    const ax = x[a] - x[c], ay = y[a] - y[c], bx = x[b] - x[c], by = y[b] - y[c];
-    return (ax * bx + ay * by) / (ax * by - ay * bx);
-  }
   // do the segments p q and u v cross (not just touch)?
   function cross(p, q, u, v) {
     const s = (a, b, c) => orient2d(x[a], y[a], x[b], y[b], x[c], y[c]);
@@ -223,17 +220,7 @@ function restoreOutline(T, H, x, y, outline) {
         return cross(c, d, T[e], T[next(e)]) && !cross(p, q, c, d);
       });
       if (f === undefined) return;                         // done: nothing crosses p q
-      flip(f);
+      flip(T, H, f);
     }
   }
-
-  // swap the diagonal of the two triangles at half-edge a (as Delaunator does)
-  function flip(a) {
-    const b = H[a], al = next(a), ar = prev(a), bl = prev(b), br = next(b);
-    const Ha = H[bl], Hb = H[ar];
-    T[a] = T[bl]; T[b] = T[ar];
-    link(a, Ha); link(b, Hb); link(ar, bl);
-    changed.push(a, al, b, br);
-  }
-  function link(a, b) { H[a] = b; if (b >= 0) H[b] = a; }
 }

@@ -27,6 +27,7 @@
 
 import { REMESH_DEFAULTS } from './remesh.js';
 import { triangulate } from './voronoi.js';
+import { next, changeNodes } from './flips.js';
 
 // A node with less ice than this (concentration) counts as open water, here, in
 // exchange.js and in model/nodal.js.
@@ -41,32 +42,34 @@ const CLEAR = 0.6;
 //   { x, y, u, v, a, V, mesh, inserted, removed }
 export function renode(s, m, outline, opts = {}) {
   const { minEdge, maxEdge } = { ...REMESH_DEFAULTS, ...opts };
-  const { x, y, a, V } = s, { nb, area } = m, { no, h } = outline, n = x.length;
+  const { x, y, a, V } = s, { tri, twin, nb, area } = m, { no, h } = outline, n = x.length;
   const each = (i, f) => { for (let q = nb.start[i]; q < nb.start[i + 1]; q++) f(nb.list[q]); };
   const some = (i, f) => { for (let q = nb.start[i]; q < nb.start[i + 1]; q++) if (f(nb.list[q])) return true; return false; };
 
   // edges that are too short or too long, worst first
   const lmin2 = (minEdge * h) ** 2, lmax2 = (maxEdge * h) ** 2, found = [];
-  for (let i = 0; i < n; i++) each(i, j => {
-    if (j < i) return;                                     // each edge once
+  for (let e = 0; e < tri.length; e++) {
+    if (twin[e] < e) continue;                             // each edge once, and none of the outline
+    const i = Math.min(tri[e], tri[next(e)]), j = Math.max(tri[e], tri[next(e)]);
     const l2 = (x[i] - x[j]) ** 2 + (y[i] - y[j]) ** 2;
-    if (l2 < lmin2 && i >= no) found.push({ i, j, short: true, bad: lmin2 / l2 });
-    else if (l2 > lmax2 && outline.edge(i, j) < 0 && outline.edge(j, i) < 0) found.push({ i, j, short: false, bad: l2 / lmax2 });
-  });
+    if (l2 < lmin2 && i >= no) found.push({ e, i, j, short: true, bad: lmin2 / l2 });
+    else if (l2 > lmax2) found.push({ e, i, j, short: false, bad: l2 / lmax2 });
+  }
   found.sort((p, q) => q.bad - p.bad);
 
   // choose where to change something; `busy` marks the interior nodes whose cells
-  // change, so that no cell is changed twice: the rest waits for the next pass
+  // change, so that no cell is changed twice: the rest waits for the next pass. It
+  // also marks the ends of an edge that gets a node, so that no triangle has two
   const sites = [], busy = new Uint8Array(n), clear2 = (Math.max(CLEAR, minEdge) * h) ** 2;
   const isBusy = k => busy[k] === 1, mark = k => { if (k >= no) busy[k] = 1; };
-  for (const { i, j, short } of found) {
+  for (const { e, i, j, short } of found) {
     const r = !short ? -1 : a[j] < a[i] ? j : i, around = short ? [r] : [i, j];
     if (around.some(k => isBusy(k) || some(k, isBusy))) continue;
     const X = (x[i] + x[j]) / 2, Y = (y[i] + y[j]) / 2;
     const close = k => (x[k] - X) ** 2 + (y[k] - Y) ** 2 < clear2;
     if (!short && (outline.near(X, Y) || around.some(k => some(k, close)))) continue;
-    sites.push({ x: X, y: Y, i, j, remove: r });
-    for (const k of around) { mark(k); each(k, mark); }
+    sites.push({ e, x: X, y: Y, i, j, remove: r });
+    for (const k of around) { busy[k] = 1; each(k, mark); }
   }
   if (!sites.length) return null;
 
@@ -80,7 +83,7 @@ export function renode(s, m, outline, opts = {}) {
   const mean = arr => stay(arr, q => (arr[q.i] + arr[q.j]) / 2);
   const r = { x: mean(x), y: mean(y), u: mean(s.u), v: mean(s.v), a: stay(a, () => 0), V: stay(V, () => 0),
     inserted: added.length, removed: sites.length - added.length };
-  r.mesh = triangulate(r.x, r.y, outline);
+  r.mesh = triangulate(r.x, r.y, outline, changeNodes(m, x, y, number, added.map(q => q.e)));
 
   // move fraction f of the ice of node i (new number) to node k
   const give = (i, k, f) => {

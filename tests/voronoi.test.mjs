@@ -1,4 +1,5 @@
-// Voronoi cells inside a fixed outline (src/mesh/outline.js, src/mesh/voronoi.js).
+// Voronoi cells inside a fixed outline (src/mesh/outline.js, src/mesh/voronoi.js,
+// src/mesh/flips.js).
 // Run with: node --test tests/
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -9,6 +10,7 @@ import { buildFunnel } from '../src/geo/idealized.js';
 import { generateMesh, CLOSED, OPEN } from '../src/mesh/generate.js';
 import { createOutline, GAP } from '../src/mesh/outline.js';
 import { triangulate, cellPolygons } from '../src/mesh/voronoi.js';
+import { next, prev, changeNodes } from '../src/mesh/flips.js';
 
 const arctic = buildDomain(makeGrid(JSON.parse(readFileSync(new URL('../data/sic_19980315.json', import.meta.url)))));
 // a square, L wide; its right side is open water
@@ -24,10 +26,10 @@ function start(domain, h) {
   const mesh = generateMesh(domain, { h }), outline = createOutline(mesh, h);
   return { mesh, outline, x: Float64Array.from(outline.order, i => mesh.x[i]), y: Float64Array.from(outline.order, i => mesh.y[i]) };
 }
-// move the interior nodes by up to d in x and y, but not into the outline
-function shake(x, y, outline, d, rand) {
+// move the interior nodes by up to d in x and y, but not into the outline; push(x, y): and by that in y
+function shake(x, y, outline, d, rand, push = () => 0) {
   for (let i = outline.no; i < x.length; i++) {
-    const X = x[i] + d * rand(), Y = y[i] + d * rand();
+    const X = x[i] + d * rand(), Y = y[i] + d * rand() + push(x[i], y[i]);
     if (!outline.meets(x[i], y[i], X, Y)) { x[i] = X; y[i] = Y; }
   }
 }
@@ -92,6 +94,93 @@ test('no cell jumps when the triangulation flips an edge', () => {
   }
   assert.ok(flips > 100, `${flips} cells got more or fewer neighbours`);
   assert.ok(jump < 0.02, `a cell changed by ${(100 * jump).toFixed(1)} % in one step`);
+});
+
+// Is the kept triangulation m of the nodes (x, y) sound, and the same as a new one?
+function checkKept(m, x, y, outline, at) {
+  const { tri, twin, nb: { start, list } } = m, n = x.length, w = triangulate(x, y, outline);
+  const pairs = new Set(), found = [], sort = all => [...all].sort((a, b) => a - b);
+  for (let e = 0; e < tri.length; e++) {
+    const a = tri[e], b = tri[next(e)], o = twin[e];
+    pairs.add(a * n + b).add(b * n + a);
+    if (o >= 0) assert.ok(twin[o] === e && tri[o] === b, `${at}: half-edge ${e} and its twin`);
+    else assert.ok(outline.edge(a, b) >= 0, `${at}: ${a}–${b} is no edge of the outline`);
+  }
+  for (let i = 0; i < n; i++) for (let q = start[i]; q < start[i + 1]; q++) found.push(i * n + list[q]);
+  assert.deepEqual(sort(found), sort(pairs), `${at}: list of neighbours`);
+  // The edges, but for those of cells that only touch at a corner: among nodes on a
+  // circle, any edge is as good. The common side of two cells has the length
+  // (cot + cot) / 2 × that of the edge, with the two angles that face it
+  const edges = ({ tri, twin }) => {
+    const cot = e => {
+      const [a, b, c] = [tri[e], tri[next(e)], tri[prev(e)]], ax = x[a] - x[c], ay = y[a] - y[c], bx = x[b] - x[c], by = y[b] - y[c];
+      return (ax * bx + ay * by) / (ax * by - ay * bx);
+    };
+    return sort([...tri.keys()].filter(e => twin[e] < 0 || cot(e) + cot(twin[e]) > 1e-6).map(e => tri[e] * n + tri[next(e)]));
+  };
+  assert.deepEqual(edges(m), edges(w), `${at}: edges`);
+  for (let i = 0; i < n; i++) assert.ok(Math.abs(m.area[i] - w.area[i]) < 1e-12 * outline.h ** 2, `${at}: cell ${i}`);
+}
+// A square with a needle of land, 5 km wide at its base: Delaunay edges run across it, and many
+// pieces of its coast have to be put back. The nodes are pushed against it from both sides
+const S = 600e3, needle = { rings: [{
+  pts: [[0, 0], [S, 0], [S, S], [0, S], [0, 0.504 * S], [0.7 * S, 0.5 * S], [0, 0.496 * S]],
+  type: ['closed', 'open', 'closed', 'closed', 'closed', 'closed', 'closed'], sharp: true,
+}] };
+const cases = [['Arctic', arctic, 50e3], ['Arctic', arctic, 100e3], ['funnel', buildFunnel(), 20e3],
+  ['needle', needle, 20e3, (x, y) => (y < 0.5 * S ? 1e3 : -1e3)]];
+
+test('a triangulation that is kept while the nodes move is the same as a new one', () => {
+  for (const [name, domain, h, push] of cases) {
+    const { x, y, outline } = start(domain, h), rand = random(4);
+    let m = triangulate(x, y, outline), changed = 0;
+    assert.equal(m.kept, false);
+    for (let step = 1; step <= 20; step++) {
+      const old = m, far = step === 20, at = `${name}, ${h / 1e3} km, step ${step}`;
+      shake(x, y, outline, (far ? 0.4 : 0.03) * h, rand, push);
+      m = triangulate(x, y, outline, old);
+      checkKept(m, x, y, outline, at);
+      // made anew only if the nodes move so far that triangles turn over; at the needle some get too close
+      if (!push) assert.equal(m.kept, !far, at);
+      if (!far && m.tri.some((i, e) => i !== old.tri[e])) changed++;
+    }
+    assert.ok(changed > 5, `${name}: edges flipped in ${changed} steps`);
+  }
+});
+
+test('with nodes added and removed, the kept triangulation is the same as a new one', () => {
+  for (const [name, domain, h] of cases) {
+    let { x, y, outline } = start(domain, h), m = triangulate(x, y, outline), added = 0, removed = 0;
+    const { no } = outline, rand = random(5);
+    for (let round = 0; round < 6; round++) {
+      // a third of the interior nodes goes, also neighbours and nodes at the coast; in the last round nearly all
+      let n = 0;
+      const number = Int32Array.from(x, (_, i) => (i >= no && rand() < (round < 5 ? -0.33 : 0.9) ? -1 : n++)), stays = (_, i) => number[i] >= 0;
+      const less = changeNodes(m, x, y, number);
+      removed += x.length - n;
+      x = x.filter(stays); y = y.filter(stays);
+      m = triangulate(x, y, outline, less);
+      assert.ok(m.kept);
+      checkKept(m, x, y, outline, `${name}, ${h / 1e3} km, round ${round}, nodes removed`);
+
+      // new nodes in the middle of long edges, at most one per triangle
+      const split = [], used = new Set(), to = e => m.tri[next(e)];
+      for (let e = 0; e < m.tri.length; e++) {
+        const o = m.twin[e], both = [(e / 3) | 0, (o / 3) | 0];
+        if (o < e || Math.hypot(x[m.tri[e]] - x[to(e)], y[m.tri[e]] - y[to(e)]) < 1.4 * h || both.some(t => used.has(t))) continue;
+        both.forEach(t => used.add(t)); split.push(e);
+      }
+      added += split.length;
+      const middle = arr => Float64Array.from([...arr, ...split.map(e => (arr[m.tri[e]] + arr[to(e)]) / 2)]);
+      const more = changeNodes(m, x, y, Int32Array.from(x, (_, i) => i), split);
+      x = middle(x); y = middle(y);
+      m = triangulate(x, y, outline, more);
+      assert.ok(m.kept);
+      checkKept(m, x, y, outline, `${name}, ${h / 1e3} km, round ${round}, nodes added`);
+      assert.ok(Math.abs(m.total / outline.area - 1) < 1e-12, `${name}: domain area`);
+    }
+    assert.ok(added > 100 && removed > 100, `${name}: ${added} nodes added, ${removed} removed`);
+  }
 });
 
 test('the polygons for drawing have the areas of the cells; each side is drawn once', () => {

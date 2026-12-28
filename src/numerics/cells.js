@@ -31,21 +31,20 @@ import { strainRate } from './fem.js';
 //   no     number of outline nodes. Their cells hold no ice: all weights are 0
 //   water  per node: 1 if it is open water or on the open boundary
 // The weights are also 0 for a cell with open water in each of its triangles.
-export function cellWeights({ tri, T, keep, share }, no, water) {
+export function cellWeights({ tri, share }, no, water) {
   const n = water.length, weight = new Float64Array(tri.length), sum = new Float64Array(n);
   const wet = q => water[tri[q]] || water[tri[q + 1]] || water[tri[q + 2]];   // triangle with the corners q to q + 2
   const edge = new Uint8Array(n);                          // cells at the ice edge
   for (let q = 0; q < tri.length; q += 3) if (wet(q)) edge[tri[q]] = edge[tri[q + 1]] = edge[tri[q + 2]] = 1;
-  for (let e = 0, q = 0; e < T.length; e += 3) {           // tri lists the triangles of T that are inside the domain
-    if (!keep[e / 3]) continue;
-    const size = share[e] + share[e + 1] + share[e + 2];   // area of the triangle
-    if (!wet(q)) for (let k = 0; k < 3; k++) {
-      const i = tri[q + k];
+  for (let q = 0; q < tri.length; q += 3) {
+    if (wet(q)) continue;
+    const size = share[q] + share[q + 1] + share[q + 2];   // area of the triangle
+    for (let k = q; k < q + 3; k++) {
+      const i = tri[k];
       if (i < no) continue;
-      weight[q + k] = edge[i] ? size : share[e + k];
-      sum[i] += weight[q + k];
+      weight[k] = edge[i] ? size : share[k];
+      sum[i] += weight[k];
     }
-    q += 3;
   }
   for (let q = 0; q < tri.length; q++) if (weight[q] !== 0) weight[q] /= sum[tri[q]];
   return weight;

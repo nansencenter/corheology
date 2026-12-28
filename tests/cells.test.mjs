@@ -8,7 +8,7 @@ import { triangulate } from '../src/mesh/voronoi.js';
 import { geometry } from '../src/numerics/fem.js';
 import { cellWeights, cellStrainRate } from '../src/numerics/cells.js';
 
-// a square, open on the right, with a cape on the left: the triangulation has triangles on land there
+// a square, open on the right, with a cape on the left
 const L = 800e3, domain = { rings: [{
   pts: [[0, 0], [L, 0], [L, L], [0, L], [0, 0.6 * L], [0.4 * L, 0.5 * L], [0, 0.4 * L]],
   type: ['closed', 'open', 'closed', 'closed', 'closed', 'closed', 'closed'], sharp: true,
@@ -41,7 +41,6 @@ function strain({ x, y, no, mesh }, flow, water = new Uint8Array(x.length)) {
 test('linear flow: the strain rate is exact in every cell; a rotation gives zero', () => {
   const s = nodes(20e3), n = s.x.length;
   assert.ok(s.mesh.share.filter(w => w < 0).length > 100, 'obtuse triangles, with negative shares, are part of the test');
-  assert.ok(s.mesh.keep.filter(k => !k).length > 10, 'and so are triangles on land');
   // velocity gradients ∂u/∂x, ∂u/∂y, ∂v/∂x, ∂v/∂y, 1/s
   for (const [name, [ux, uy, vx, vy]] of [['opening', [1e-6, 0, 0, 1e-6]], ['shear', [0, 1e-6, 0, 0]],
     ['both, with rotation', [3e-7, -9e-7, 2e-7, -1e-6]], ['rotation', [0, -1e-6, 1e-6, 0]]]) {

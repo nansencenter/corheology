@@ -29,6 +29,8 @@ function renodeAll(s, check = () => {}, opts = {}) {
   for (let r; (r = renode(s, s.mesh, outline, opts)); s = r) {
     assert.ok(++count.passes < 100, 'renoding ends');
     count.inserted += r.inserted; count.removed += r.removed;
+    const { area } = triangulate(r.x, r.y, outline);
+    assert.ok(r.mesh.kept && r.mesh.area.every((A, i) => Math.abs(A - area[i]) < 1e-9 * h * h), `pass ${count.passes}: cells as in a new triangulation`);
     check(s, r);
   }
   return { ...s, ...count };
@@ -101,6 +103,13 @@ test('where ice has receded, new nodes are open water and the ice stays where it
   assert.equal(far, 0, 'no ice further than one cell from the ice edge');
   assert.ok(Math.abs(sum(s.a) / sum(s0.a) - 1) < 1e-13 && Math.abs(sum(s.V) / sum(s0.V) - 1) < 1e-13, 'conserved');
   assert.ok(top(s) < 0.8 + 1e-9, `concentration up to ${top(s)}`);
+});
+
+test('a domain without any interior node fills up', () => {
+  // at first, all three nodes of a triangle are on the outline, and all its edges too long
+  const s = renodeAll(nodes((x, y) => [x, y], () => [0, 0], () => false));
+  assert.ok(s.x.length > 0.7 * mesh.x.length, `${s.x.length} nodes, ${mesh.x.length} in a new mesh`);
+  for (const { i, j, l } of edges(s)) assert.ok(l < 2, `nodes ${i} and ${j} are ${l} h apart`);
 });
 
 test('close limits: a node that was just added is not removed again', () => {

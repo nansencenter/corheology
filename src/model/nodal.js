@@ -2,9 +2,10 @@
 // element scheme in model.js, with the same interface; so far for free drift only.
 //
 // Each node carries the ice of its Voronoi cell, the part of the domain closer
-// to it than to any other node. The triangulation of the nodes is a helper that
-// is made anew every step (mesh/voronoi.js). There is no remeshing: nodes are
-// added where they are sparse and removed where they crowd (mesh/renode.js).
+// to it than to any other node. The triangulation of the nodes is only a helper;
+// its edges change where the nodes move past each other (mesh/voronoi.js). There
+// is no remeshing: nodes are added where they are sparse and removed where they
+// crowd (mesh/renode.js).
 //
 // Notation, per node:
 //   a, V    ice area, m², and ice volume, m³, of the cell: what is stored.
@@ -26,9 +27,9 @@
 //      nodes without ice are smoothed out from the ice, as in the element scheme
 //   2. nodes move. At the coast they stop, at a small distance (outline.js, GAP);
 //      at the open boundary they leave the domain with their ice ("exported")
-//   3. new triangulation and cell areas. Nothing stops ice squeezing into the
-//      coast in free drift, so nodes whose slab thickness would exceed `maxPile`
-//      go back to where they were, with their neighbours
+//   3. triangulation and cell areas at the new places. Nothing stops ice squeezing
+//      into the coast in free drift, so nodes whose slab thickness would exceed
+//      `maxPile` go back to where they were, with their neighbours
 //   4. neighbouring cells exchange ice (mesh/exchange.js). Where nodes slide past
 //      each other, their cells change although the ice neither opens nor closes;
 //      the exchange keeps concentration and thickness as they were
@@ -45,6 +46,7 @@ import { coriolis, fillOpenWater, solveVelocity, PHYSICS } from '../physics/mome
 import { CLOSED, OPEN } from '../mesh/generate.js';
 import { createOutline } from '../mesh/outline.js';
 import { triangulate, shares, cellPolygons } from '../mesh/voronoi.js';
+import { changeNodes } from '../mesh/flips.js';
 import { exchange } from '../mesh/exchange.js';
 import { renode, WATER } from '../mesh/renode.js';
 import { REMESH_DEFAULTS } from '../mesh/remesh.js';
@@ -96,19 +98,20 @@ export function createNodalModel(mesh, ice, inside, rheology, opts = {}) {
       fastest = Math.max(fastest, Math.hypot(s.u[i], s.v[i]));
     }
     path += fastest * dt;
+    let n = 0, from = old;
+    const number = Int32Array.from(left, gone => (gone ? -1 : n++));   // new number of each old node
     if (leaving) {
+      from = changeNodes(old, ox, oy, number);
       const stay = arr => arr.filter((_, i) => !left[i]);
       for (const k of NODE) s[k] = stay(s[k]);
       ox = stay(ox); oy = stay(oy);
     }
 
-    // 3. new triangulation
-    connect();
+    // 3. triangulation at the new places
+    connect(from);
     limitPile(ox, oy);
 
     // 4. exchange of ice between neighbouring cells
-    let n = 0;
-    const number = Int32Array.from(left, gone => (gone ? -1 : n++));   // new number of each old node
     exchange(s, old, number, outline);
 
     // 5. renoding
@@ -160,11 +163,12 @@ export function createNodalModel(mesh, ice, inside, rheology, opts = {}) {
     return met;
   }
 
-  // 3. new triangulation and cells. Of two nodes at the same place one gets no
-  // cell, and its ice would be lost: move it aside
-  function connect() {
+  // 3. triangulation and cells, starting from the triangulation `from` of the same nodes
+  // at other places. Of two nodes at the same place one gets no cell, and its ice
+  // would be lost: move it aside
+  function connect(from = s.mesh) {
     for (let round = 0; round < 10; round++) {
-      s.mesh = triangulate(s.x, s.y, outline);
+      s.mesh = triangulate(s.x, s.y, outline, round ? null : from);
       let alone = 0;
       for (let i = no; i < s.x.length; i++) if (!(s.mesh.area[i] > 0)) s.x[i] += 0.01 * h * ++alone;
       if (!alone) return;

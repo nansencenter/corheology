@@ -101,9 +101,11 @@ on a static host.
   crowd, which conserves ice area and volume. The outline of the domain stays
   fixed: nodes stop at the coast, and ice leaves through the open boundary.
   Nodes on the outline hold no ice, so a strip of open water, half a cell
-  wide, stays along it (about 4% of the domain at 20 km). Known weakness: when
-  compact ice shears, the cells change their area although the ice does not
-  converge, and a little of it ridges (1.2% of its area at 26% shear).
+  wide, stays along it (about 4% of the domain at 20 km). Where nodes slide
+  past each other, their cells change shape although the ice neither opens nor
+  closes; neighbouring cells then exchange ice, so that compact ice stays
+  compact. This smooths concentration and thickness a little: over 0.8 cell
+  widths after 500% shear, against 0.6 in the element scheme.
 - **Threads.** The sub-steps (strain rate, stress, forces, velocities) can
   be shared between threads, each taking a compact patch of the mesh; set the
   number in the Numerics tab (default 2). At 10 km, BBM runs 1.85× faster on
@@ -132,8 +134,9 @@ src/
   geo/        projection, coastline, land mask
   mesh/       initial mesh (generate.js), local remeshing (remesh.js),
               spatial numbering for speed (order.js); for the nodal scheme:
-              fixed outline (outline.js), Voronoi cells (voronoi.js), adding
-              and removing nodes (renode.js)
+              fixed outline (outline.js), Voronoi cells (voronoi.js), exchange
+              of ice between them (exchange.js), adding and removing nodes
+              (renode.js)
   numerics/   discretisation on triangles, time stepping
   physics/    momentum equation, wind, water drag, Coriolis
   rheology/   one file per rheology, plus a registry (index.js)

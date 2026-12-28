@@ -102,6 +102,27 @@ test('strain rate for the map: the ice opens and closes as the divergence says',
   for (const f of [div, shear]) assert.ok(f.length === x.length && f.slice(0, m.outline.no).every(v => v === 0), 'none on the outline');
 });
 
+test('ice that drifts as one piece does not deform, not even at its edge or at the open boundary', () => {
+  const m = run(model(() => [0.2, 0.1], { right: 'open', c: (x, y) => (Math.hypot(x - L + 6 * h, y - L / 2) < 8 * h ? 1 : 0) }), 100);
+  assert.ok(m.stats().exported.area > 0, 'ice leaves the domain');
+  const { a, mesh: { nb } } = m.state, { div, shear } = m.fields();
+  let edge = 0;
+  for (let i = m.outline.no; i < a.length; i++) {
+    assert.ok(Math.abs(div[i]) * dt < 1e-12 && shear[i] * dt < 1e-12, `node ${i}, ice ${a[i]} m²: ${div[i]}, ${shear[i]} 1/s`);
+    if (a[i] > 0 && nb.list.subarray(nb.start[i], nb.start[i + 1]).some(j => a[j] === 0)) edge++;
+  }
+  assert.ok(edge > 40, `${edge} cells at the ice edge`);
+});
+
+test('ice that drifts away from a coast opens there: the coast is a wall at rest', () => {
+  const m = run(model(() => [0.2, 0]), 1), { x, y } = m.state, { div } = m.fields();
+  let row = 0;
+  for (let i = m.outline.no; i < x.length; i++) if (x[i] < h && Math.abs(y[i] - L / 2) < 10 * h) {
+    row++; assert.ok(div[i] > 0.4 * 0.2 / h, `node ${i}, ${x[i] / 1e3} km from the coast: ${div[i]} 1/s`);
+  }
+  assert.ok(row > 15, `${row} cells along the coast`);
+});
+
 // Where nodes slide past each other their cells change, but the ice does not: cells
 // exchange ice (mesh/exchange.js). Without that, 1.15 % of the ice would ridge here, and
 // the strength factor would be 0.78. A little remains: the velocity is linear in each

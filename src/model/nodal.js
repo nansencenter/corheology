@@ -38,7 +38,7 @@
 //      ice gets thicker (`ridged` counts the area that is lost in this way)
 
 import { geometry } from '../numerics/fem.js';
-import { cellStrainRate } from '../numerics/cells.js';
+import { cellWeights, cellStrainRate } from '../numerics/cells.js';
 import { coriolis, fillOpenWater, solveVelocity, PHYSICS } from '../physics/momentum.js';
 import { CLOSED, OPEN } from '../mesh/generate.js';
 import { createOutline } from '../mesh/outline.js';
@@ -220,10 +220,11 @@ export function createNodalModel(mesh, ice, inside, rheology, opts = {}) {
 
   // Strain rate { exx, eyy, exy } of the cells, 1/s, from the motion in the last step
   function strainRate() {
-    const { x, y, u, v, mesh } = s, n = x.length, ne = mesh.tri.length / 3, F = k => new Float64Array(k);
+    const { x, y, u, v, a, mesh } = s, { tri } = mesh, n = x.length, ne = tri.length / 3, F = k => new Float64Array(k);
     const g = { area: F(ne), nx: F(3 * ne), ny: F(3 * ne) }, e = { exx: F(n), eyy: F(n), exy: F(n) };
-    geometry(x, y, mesh.tri, g);
-    cellStrainRate(u, v, mesh, g, no, { exx: F(ne), eyy: F(ne), exy: F(ne) }, e.exx, e.eyy, e.exy);
+    const water = Uint8Array.from(a, (ice, i) => (i < no ? outline.type[i] === OPEN : !(ice > 0)));
+    geometry(x, y, tri, g);
+    cellStrainRate(u, v, tri, cellWeights(mesh, no, water), g, { exx: F(ne), eyy: F(ne), exy: F(ne) }, e.exx, e.eyy, e.exy);
     return e;
   }
 

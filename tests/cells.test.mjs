@@ -2,11 +2,11 @@
 // Run with: node --test tests/
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { generateMesh } from '../src/mesh/generate.js';
+import { generateMesh, OPEN } from '../src/mesh/generate.js';
 import { createOutline } from '../src/mesh/outline.js';
 import { triangulate } from '../src/mesh/voronoi.js';
 import { geometry } from '../src/numerics/fem.js';
-import { cellStrainRate } from '../src/numerics/cells.js';
+import { cellWeights, cellStrainRate } from '../src/numerics/cells.js';
 
 // a square, open on the right, with a cape on the left: the triangulation has triangles on land there
 const L = 800e3, domain = { rings: [{
@@ -25,16 +25,16 @@ function nodes(h) {
     const X = x[i] + 0.25 * h * rand(), Y = y[i] + 0.25 * h * rand();
     if (!outline.meets(x[i], y[i], X, Y)) { x[i] = X; y[i] = Y; }
   }
-  return { x, y, no: outline.no, mesh: triangulate(x, y, outline) };
+  return { x, y, no: outline.no, type: outline.type, mesh: triangulate(x, y, outline) };
 }
-// strain rate [ε̇11, ε̇22, ε̇12] of every node, if the velocity is flow(x, y) -> [u, v]
-function strain({ x, y, no, mesh }, flow) {
+// strain rate [ε̇11, ε̇22, ε̇12] of every node, if the velocity is flow(x, y, node) -> [u, v]
+function strain({ x, y, no, mesh }, flow, water = new Uint8Array(x.length)) {
   const F = n => new Float64Array(n), n = x.length, ne = mesh.tri.length / 3;
   const g = { area: F(ne), nx: F(3 * ne), ny: F(3 * ne) }, t = { exx: F(ne), eyy: F(ne), exy: F(ne) };
   const u = F(n), v = F(n), out = [F(n), F(n), F(n)];
-  for (let i = 0; i < n; i++) [u[i], v[i]] = flow(x[i], y[i]);
+  for (let i = 0; i < n; i++) [u[i], v[i]] = flow(x[i], y[i], i);
   geometry(x, y, mesh.tri, g);
-  cellStrainRate(u, v, mesh, g, no, t, ...out);
+  cellStrainRate(u, v, mesh.tri, cellWeights(mesh, no, water), g, t, ...out);
   return i => out.map(e => e[i]);
 }
 
@@ -72,4 +72,46 @@ test('smooth flow: the error halves with the mesh spacing', t => {
   t.diagnostic(`error ${error.map(e => (100 * e).toFixed(1) + ' %').join(', ')} at 40, 20 and 10 km`);
   assert.ok(error[2] < 0.06, `${error[2]} at 10 km`);
   for (const f of [error[0] / error[1], error[1] / error[2]]) assert.ok(f > 1.8 && f < 2.6, `falls by the factor ${f}`);
+});
+
+test('ice edge: the velocity of the open water makes no difference, but the coast is a wall', t => {
+  const s = nodes(20e3), { x, y, no, type, mesh: { tri, nb } } = s, n = x.length, rand = random(3);
+  // ice on the left, up to a wavy edge; a hole in it, as wide as one node; the open boundary is water too
+  const hole = x.findIndex((X, i) => i >= no && Math.hypot(X - 0.2 * L, y[i] - 0.8 * L) < 20e3);
+  const water = Uint8Array.from(x, (X, i) => (i < no ? type[i] === OPEN : i === hole || X > 0.6 * L + 60e3 * Math.sin(y[i] / 50e3)));
+  const wet = new Uint8Array(n), dry = new Uint8Array(n); // nodes with a triangle that touches open water, or with one that does not
+  for (let q = 0; q < tri.length; q += 3) {
+    const corners = tri.subarray(q, q + 3), kind = corners.some(i => water[i]) ? wet : dry;
+    for (const i of corners) kind[i] = 1;
+  }
+  const any = Array.from({ length: n }, () => [rand(), rand()]);   // any velocity, m/s
+
+  const linear = strain(s, (X, Y, i) => (water[i] ? any[i] : [0.1 + 3e-7 * X - 9e-7 * Y, -0.2 + 2e-7 * X - 1e-6 * Y]), water);
+  const weight = cellWeights(s.mesh, no, water), sum = new Float64Array(n);
+  tri.forEach((i, q) => {
+    sum[i] += weight[q];
+    if (wet[i]) assert.ok(weight[q] >= 0, `node ${i} at the ice edge: a true mean has no negative weights, ${weight[q]}`);
+  });
+  let edge = 0;
+  for (let i = 0; i < n; i++) {
+    const some = i >= no && !water[i] && dry[i];
+    assert.ok(Math.abs(sum[i] - (some ? 1 : 0)) < 1e-12, `node ${i}: weights add up to ${sum[i]}`);
+    const want = some ? [3e-7, -1e-6, -3.5e-7] : [0, 0, 0];
+    linear(i).forEach((v, k) => assert.ok(Math.abs(v - want[k]) < 1e-18, `node ${i} at ${x[i]}, ${y[i]}: ${v}, ${want[k]} expected`));
+    if (some && wet[i]) edge++;
+  }
+  t.diagnostic(`${edge} cells at the ice edge`);
+  assert.ok(edge > 40);
+
+  // Ice that moves as one piece along a coast at rest deforms there, but not at its edge
+  const moves = (X, Y, i) => (i < no ? [0, 0] : [0.1, 0.05]), e = strain(s, moves, water), all = strain(s, moves);
+  let coast = 0;
+  for (let i = no; i < n; i++) {
+    if (water[i]) continue;
+    if (!wet[i]) e(i).forEach((v, k) => assert.ok(Math.abs(v - all(i)[k]) < 1e-18, `node ${i}, away from open water, does not change`));
+    const atCoast = nb.list.subarray(nb.start[i], nb.start[i + 1]).some(j => j < no && !water[j]);
+    if (!atCoast) assert.ok(e(i).every(v => Math.abs(v) < 1e-18), `node ${i}, away from the coast, does not deform: ${e(i)}`);
+    else if (!wet[i]) { coast++; assert.ok(Math.hypot(...e(i)) > 1e-7, `node ${i} at the coast deforms: ${e(i)}`); }
+  }
+  assert.ok(coast > 40, `${coast} cells at the coast`);
 });

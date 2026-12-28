@@ -106,8 +106,10 @@ on a static host.
   closes; neighbouring cells then exchange ice, so that compact ice stays
   compact. This smooths concentration and thickness a little: over 0.8 cell
   widths after 500% shear, against 0.6 in the element scheme. The strain rate
-  of a node is the mean over its cell, that is, over the triangles around it;
-  so far it is only shown on the map (divergence and shear).
+  of a node is the mean over its cell, that is, over the triangles around it.
+  Triangles that touch open water are left out, because no velocity is solved
+  there. So far the strain rate is only shown on the map (divergence and
+  shear).
 - **Threads.** The sub-steps (strain rate, stress, forces, velocities) can
   be shared between threads, each taking a compact patch of the mesh; set the
   number in the Numerics tab (default 2). At 10 km, BBM runs 1.85× faster on

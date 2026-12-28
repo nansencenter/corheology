@@ -24,6 +24,9 @@
 // Outline nodes never get ice. If a removed node's ice does not fit into the
 // interior cells around it, their concentration exceeds 1 until the model
 // ridges or exports the rest (model/nodal.js).
+//
+// Stress and damage are properties of the ice, not amounts. They go along with it: the
+// node that gets ice has the mean of both, weighted by ice area (mix).
 
 import { REMESH_DEFAULTS } from './remesh.js';
 import { triangulate } from './voronoi.js';
@@ -36,10 +39,16 @@ export const WATER = 0.05;
 // it would be removed again)
 const CLEAR = 0.6;
 
-// s: nodes { x, y, u, v, a, V } (a ice area, V ice volume), m: their
-// triangulation (voronoi.js), outline: see outline.js. Returns null if there is
-// nothing to do, or the new nodes and triangulation
-//   { x, y, u, v, a, V, mesh, inserted, removed }
+// Ice of the area `da`, with the properties of node j in `from`, joins the ice of node i,
+// of the area a, with those in `to`. from, to: { name: one value per node }
+export function mix(to, i, a, from, j, da) {
+  if (da > 0) for (const k of Object.keys(to)) to[k][i] = (a * to[k][i] + da * from[k][j]) / (a + da);
+}
+
+// s: nodes { x, y, u, v, us, vs, a, V, rstate } (a ice area, V ice volume; see
+// model/nodal.js), m: their triangulation (voronoi.js), outline: see outline.js.
+// Returns null if there is nothing to do, or the new nodes and triangulation
+//   { x, y, u, v, us, vs, a, V, rstate, mesh, inserted, removed }
 export function renode(s, m, outline, opts = {}) {
   const { minEdge, maxEdge } = { ...REMESH_DEFAULTS, ...opts };
   const { x, y, a, V } = s, { tri, twin, nb, area } = m, { no, h } = outline, n = x.length;
@@ -81,12 +90,15 @@ export function renode(s, m, outline, opts = {}) {
   const kept = old.length, F = f => Float64Array.from({ length: kept + added.length }, f);
   const stay = (arr, f) => F((_, i) => (i < kept ? arr[old[i]] : f(added[i - kept])));
   const mean = arr => stay(arr, q => (arr[q.i] + arr[q.j]) / 2);
-  const r = { x: mean(x), y: mean(y), u: mean(s.u), v: mean(s.v), a: stay(a, () => 0), V: stay(V, () => 0),
+  const r = { x: mean(x), y: mean(y), u: mean(s.u), v: mean(s.v), us: mean(s.us), vs: mean(s.vs),
+    a: stay(a, () => 0), V: stay(V, () => 0),
+    rstate: Object.fromEntries(Object.entries(s.rstate).map(([k, arr]) => [k, stay(arr, () => 0)])),
     inserted: added.length, removed: sites.length - added.length };
   r.mesh = triangulate(r.x, r.y, outline, changeNodes(m, x, y, number, added.map(q => q.e)));
 
   // move fraction f of the ice of node i (new number) to node k
   const give = (i, k, f) => {
+    mix(r.rstate, k, r.a[k], r.rstate, i, f * r.a[i]);
     r.a[k] += f * r.a[i]; r.V[k] += f * r.V[i];
     r.a[i] *= 1 - f; r.V[i] *= 1 - f;
   };
@@ -116,6 +128,7 @@ export function renode(s, m, outline, opts = {}) {
     const total = gain.reduce((p, g) => p + g, 0);
     to.forEach((i, k) => {
       const f = total > 0 ? gain[k] / total : 1 / to.length;
+      mix(r.rstate, i, r.a[i], s.rstate, q.remove, f * a[q.remove]);
       r.a[i] += f * a[q.remove]; r.V[i] += f * V[q.remove];
     });
   }

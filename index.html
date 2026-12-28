@@ -49,7 +49,7 @@
       <label for="rheology">Rheology</label>
       <select id="rheology"></select>
       <p class="hint" id="rheology-about"></p>
-      <p class="hint" data-scheme="nodes" hidden>With ice on the nodes (Numerics tab), only free drift is available so far.</p>
+      <p class="hint" data-scheme="nodes" hidden>With ice on the nodes (Numerics tab), BBM is not finished: nothing resists motion that zigzags from node to node yet, so the ice breaks too easily.</p>
       <div id="rheology-params"></div>
     </section>
     <section class="tab" id="tab-numerics" hidden>
@@ -57,7 +57,7 @@
       <label for="scheme">Ice is stored on</label>
       <select id="scheme">
         <option value="elements" selected>Elements (triangles)</option>
-        <option value="nodes">Nodes (Voronoi cells), free drift only</option>
+        <option value="nodes">Nodes (Voronoi cells), experimental</option>
       </select>
       <p class="hint" data-scheme="elements">Lagrangian P1 finite elements: velocities on nodes, ice and stress on triangles; nodes move with the ice. Water drag and Coriolis are implicit.</p>
       <p class="hint" data-scheme="nodes" hidden>Everything is stored on the nodes, which move with the ice. Each node carries the ice of its Voronoi cell, the area closer to it than to any other node; the map shows these cells. Nodes on the coast and on the open boundary hold no ice, so a strip of open water, half a cell wide, stays along them. Water drag and Coriolis are implicit.</p>
@@ -72,6 +72,7 @@
       <label for="threads">Threads for the sub-steps</label>
       <input id="threads" type="number" value="2" min="1" max="16" step="1">
       <p class="hint" id="threads-note"></p>
+      <p class="hint" data-scheme="nodes" hidden>With ice on the nodes, the model runs on one thread so far.</p>
     </section>
     <section class="tab" id="tab-forcing" hidden>
       <label for="wind-speed">Wind speed, m/s</label>

@@ -355,13 +355,11 @@ test('ten days on the Arctic: fixed domain, good spacing, conserved ice, and map
   });
 });
 
-test('same interface as the element scheme; free drift only', () => {
+test('same interface as the element scheme', () => {
   const m = model(() => [0.2, 0]), e = createModel(meshes.closed, { c: new Float64Array(meshes.closed.tri.length / 3), h: new Float64Array(meshes.closed.tri.length / 3) }, meshes.closed.inside, free, { h });
   for (const k of Object.keys(e)) assert.equal(typeof m[k], typeof e[k], k);
   // the worker hands all of these arrays over to the page, each with its own memory
   const arrays = [...['x', 'y', 'u', 'v', 'tri', 'c', 'h'].map(k => m.state[k]), ...Object.values(m.fields())];
   assert.ok(arrays.every(ArrayBuffer.isView));
   assert.equal(new Set(arrays.map(k => k.buffer)).size, arrays.length);
-  assert.throws(() => m.setRheology(byId('bbm')), /free drift/);
-  assert.throws(() => createNodalModel(meshes.closed, { c: [], h: [] }, null, byId('bbm')), /free drift/);
 });

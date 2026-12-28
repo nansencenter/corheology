@@ -67,32 +67,11 @@ $('rheology').addEventListener('change', e => {
 });
 
 // --- scheme (Numerics tab): ice on triangles, or on nodes (model/nodal.js) ---
-// The nodal scheme has no internal stress yet: free drift only, and no stress or
-// damage to show. The choices it replaces come back afterwards.
-const NODAL_FIELDS = ['effective', 'concentration', 'speed', 'divergence', 'shear', 'none'];
-const replaced = {};
 function showScheme() {
-  const nodal = $('scheme').value === 'nodes';
   for (const el of document.querySelectorAll('[data-scheme]')) el.hidden = el.dataset.scheme !== $('scheme').value;
-  for (const o of $('rheology').options) o.disabled = nodal && o.value !== 'freedrift';
-  for (const o of $('field').options) o.disabled = nodal && !NODAL_FIELDS.includes(o.value);
-  $('remesh-angle').disabled = nodal;
-  for (const [id, value] of [['rheology', 'freedrift'], ['field', 'concentration']]) {
-    const el = $(id);
-    if (nodal && el.selectedOptions[0].disabled) { replaced[id] = el.value; el.value = value; }
-    else if (!nodal && replaced[id]) {
-      if (el.value === value) el.value = replaced[id];
-      delete replaced[id];
-    }
-  }
-  rheology = byId($('rheology').value);
-  showRheology();
+  $('remesh-angle').disabled = $('scheme').value === 'nodes';
 }
-$('scheme').addEventListener('change', () => {
-  showScheme();
-  map.layers.field = $('field').value;
-  restart();
-});
+$('scheme').addEventListener('change', () => { showScheme(); restart(); });
 
 // --- settings from the address (link.js), before anything is built ----------
 const defaults = captureDefaults({ rheology: rheology.id });
@@ -106,6 +85,7 @@ for (const [k, v] of Object.entries(link.params)) {
   if (d) rheologyValues[k] = Math.min(d.max ?? Infinity, Math.max(d.min ?? -Infinity, v));
 }
 applyInputs(link.inputs);
+showRheology();
 showScheme();
 
 // --- state ------------------------------------------------------------------

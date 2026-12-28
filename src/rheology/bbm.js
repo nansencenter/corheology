@@ -48,13 +48,13 @@
 // code (Ólason et al., 2022, Eqs. 36, 38; 2026, Eq. 114),
 //   d ← d + (1 − d_crit)(1 − d) Δt/t_d,   σ ← σ' − (1 − d_crit) σ' Δt/t_d
 //   t_d = Δx / c_s,  c_s = √(E / (2 (1 + ν) ρ))   (shear-wave speed, 2022 Eq. 29)
-// with Δx the triangle's mean edge length (ctx.size) and E its current, damaged
-// elasticity. Damage thus grows over t_d: each sub-step takes the stress a
-// fraction Δt/t_d (typically 0.05–0.15) of the way back to the envelope, so it
-// lies outside the envelope for a while. With the option slowDamage = 0,
-// Δt/t_d is replaced by 1 and the stress returns in one sub-step (Ólason et
-// al., 2026, Eqs. 43, 44: the scheme that paper describes for neXtSIM2; the
-// neXtSIM code of 2026-08 uses t_d).
+// with Δx the triangle's mean edge length (ctx.size; in the nodal scheme, the mean
+// distance to the neighbours) and E its current, damaged elasticity. Damage thus
+// grows over t_d: each sub-step takes the stress a fraction Δt/t_d (typically
+// 0.05–0.15) of the way back to the envelope, so it lies outside the envelope for
+// a while. With the option slowDamage = 0, Δt/t_d is replaced by 1 and the stress
+// returns in one sub-step (Ólason et al., 2026, Eqs. 43, 44: the scheme that paper
+// describes for neXtSIM2; the neXtSIM code of 2026-08 uses t_d).
 //
 // Healing (2022, Eq. 32), as in the neXtSIM code: ḋ = −e^(−C(1−A)) / t_h, so
 // ice in lower concentration heals more slowly; t_h = k_th / ΔT. The model has

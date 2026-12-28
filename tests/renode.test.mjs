@@ -11,15 +11,15 @@ const h = 20e3, L = 600e3;
 const square = { rings: [{ pts: [[0, 0], [L, 0], [L, L], [0, L]], type: ['closed', 'open', 'closed', 'closed'], sharp: true }] };
 const mesh = generateMesh(square, { h }), outline = createOutline(mesh, h), { no } = outline;
 
-// nodes of the square, moved by the map (x, y) -> [x, y]; ice(x, y, A) -> [a, V]
-// of a node with cell area A
+// nodes of the square, moved by the map (x, y) -> [x, y]; ice(x, y, A) -> [a, V, d]
+// of a node with cell area A: ice area, volume, and a property of the ice, such as damage
 function nodes(map, ice, keep = () => true) {
   const at = outline.order.filter((i, k) => k < no || keep(mesh.x[i], mesh.y[i]))
     .map((i, k) => (k < no ? [mesh.x[i], mesh.y[i]] : map(mesh.x[i], mesh.y[i])));
   const x = Float64Array.from(at, p => p[0]), y = Float64Array.from(at, p => p[1]), m = triangulate(x, y, outline);
-  const a = new Float64Array(x.length), V = new Float64Array(x.length);
-  for (let i = no; i < x.length; i++) [a[i], V[i]] = ice(x[i], y[i], m.area[i]);
-  return { x, y, u: new Float64Array(x.length), v: new Float64Array(x.length), a, V, mesh: m };
+  const [a, V, d, u, v, us, vs] = Array.from({ length: 7 }, () => new Float64Array(x.length));
+  for (let i = no; i < x.length; i++) [a[i], V[i], d[i] = 0] = ice(x[i], y[i], m.area[i]);
+  return { x, y, u, v, us, vs, a, V, rstate: { d }, mesh: m };
 }
 const sum = arr => arr.reduce((s, v) => s + v, 0);
 
@@ -49,7 +49,7 @@ test('renoding restores the spacing and conserves ice; the outline stays', () =>
   const f = x => x + 0.6 * L / (2 * Math.PI) * Math.sin(2 * Math.PI * x / L);
   // patchy ice, with holes
   const c = (x, y) => Math.max(0, 0.7 + 0.6 * Math.sin(x / 31e3) * Math.sin(y / 23e3));
-  const s0 = nodes((x, y) => [f(x), f(y)], (x, y, A) => [Math.min(1, c(x, y)) * A, 2 * c(x, y) * A]);
+  const s0 = nodes((x, y) => [f(x), f(y)], (x, y, A) => [Math.min(1, c(x, y)) * A, 2 * c(x, y) * A, c(x, y) > 0 ? 0.6 + 0.3 * Math.sin(x / 17e3) : 0]);
   const l0 = [...edges(s0)].map(e => e.l);
   assert.ok(Math.min(...l0) < 0.4 && Math.max(...l0) > 2, 'there is something to do');
 
@@ -58,6 +58,9 @@ test('renoding restores the spacing and conserves ice; the outline stays', () =>
       assert.ok(Math.abs(sum(r[k]) / sum(old[k]) - 1) < 1e-13, `${k}: ${sum(r[k])} from ${sum(old[k])}`);
       assert.ok(r[k].every(v => v >= 0), `${k} >= 0`);
     }
+    const damaged = q => q.rstate.d.reduce((p, d, i) => p + d * q.a[i], 0), { d } = r.rstate;
+    assert.ok(Math.abs(damaged(r) / damaged(old) - 1) < 1e-13, `damage × ice area: ${damaged(r)} from ${damaged(old)}`);
+    assert.ok(d.length === r.x.length && d.every((v, i) => (r.a[i] > 0 ? v > 0.3 - 1e-12 && v < 0.9 + 1e-12 : v === 0)), 'the damage stays between the smallest and the largest');
     for (let i = 0; i < no; i++) assert.ok(r.x[i] === s0.x[i] && r.y[i] === s0.y[i] && r.a[i] === 0 && r.V[i] === 0, `outline node ${i}`);
   });
   assert.ok(s.inserted > 50 && s.removed > 50, `${s.inserted} nodes added, ${s.removed} removed`);

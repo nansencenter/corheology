@@ -92,10 +92,10 @@ on a static host.
   slivers on the mesh outline are trimmed. Ice is moved to the new triangles by
   exact polygon overlap, so ice area and volume are conserved to rounding error.
   Land nodes never move.
-- **Nodal scheme (experimental, free drift only).** The Numerics tab offers a
-  second scheme, which stores everything on the nodes. Each node carries the
-  ice area and volume of its Voronoi cell, the area closer to it than to any
-  other node; the map then shows these cells. The triangulation only tells
+- **Nodal scheme (experimental).** The Numerics tab offers a second scheme,
+  which stores everything on the nodes. Each node carries the ice area and
+  volume of its Voronoi cell, the area closer to it than to any other node;
+  the map then shows these cells. The triangulation only tells
   which nodes are neighbours; its edges change where nodes slide past each
   other. Instead of remeshing, nodes are added where they get sparse and
   removed where they crowd, which conserves ice area and volume. A node with
@@ -109,8 +109,15 @@ on a static host.
   little: over 0.8 cell widths after 500% shear, against 0.6 in the element
   scheme. The strain rate of a node is the mean over its cell, that is, over
   the triangles around it. Triangles that touch open water are left out,
-  because no velocity is solved there. So far the strain rate is only shown on
-  the map (divergence and shear).
+  because no velocity is solved there. Stress and damage belong to the cells
+  too. The forces of the stress on the nodes are the exact counterpart of the
+  strain rate, so that the scheme neither makes nor loses energy. For both, the
+  cells next to the coast reach up to it: ice can lean on the coast across the
+  strip of open water. Stress and damage move with their node; the exchange of
+  ice between cells leaves them out, because it would blur narrow fractures.
+  BBM is not finished: nothing resists motion that zigzags from node to node
+  yet, so damage looks speckled, and the ice breaks more easily than in the
+  element scheme.
 - **Threads.** The sub-steps (strain rate, stress, forces, velocities) can
   be shared between threads, each taking a compact patch of the mesh; set the
   number in the Numerics tab (default 2). At 10 km, BBM runs 1.85× faster on
@@ -119,7 +126,7 @@ on a static host.
   service worker, makes the page isolated on static hosting (the page reloads
   once on the first visit). Otherwise the model runs on one thread. Results
   differ from one thread only by rounding; for a given number of threads they
-  are reproducible.
+  are reproducible. The nodal scheme runs on one thread so far.
 - **Not yet included.** Thermodynamics, ocean currents and realistic atmospheric
   forcing will come later.
 
@@ -143,7 +150,7 @@ src/
               changes of their triangulation (flips.js), exchange of ice between
               the cells (exchange.js), adding and removing nodes (renode.js)
   numerics/   discretisation on triangles (fem.js), time stepping; for the
-              nodal scheme: strain rate on the nodes (cells.js)
+              nodal scheme: strain rate and forces on the nodes (cells.js)
   physics/    momentum equation, wind, water drag, Coriolis
   rheology/   one file per rheology, plus a registry (index.js)
               and a commented template (_template.js)
@@ -202,9 +209,10 @@ Add a new rheology as one file in `src/rheology/`, starting from
 `src/rheology/_template.js`, add one line to `src/rheology/index.js`, and open
 a pull request. A rheology turns strain rate (and its own memory, such as
 damage) into stress; it does not need to know about the mesh or the
-boundaries. A stiff rheology can ask for sub-steps (see `substeps` in the
-template). The model may run a rheology on several threads at once, each on
-its own range of triangles, so treat each triangle on its own and keep all
+boundaries. It serves both schemes: with ice on the nodes, the cells take the
+place of the triangles. A stiff rheology can ask for sub-steps (see `substeps`
+in the template). The model may run a rheology on several threads at once, each
+on its own range of triangles, so treat each triangle on its own and keep all
 memory in the state or `ctx.work`. Rheologies listed in `index.js` can use
 threads; others run on one thread. Run `node --test tests/` before submitting.
 The same checks run automatically on every pull request (GitHub Actions), and

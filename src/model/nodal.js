@@ -1,5 +1,5 @@
 // Nodal scheme: everything is stored on the nodes. An alternative to the
-// element scheme in model.js, with the same interface; so far for free drift only.
+// element scheme in model.js, with the same interface.
 //
 // Each node carries the ice of its Voronoi cell, the part of the domain closer
 // to it than to any other node. The triangulation of the nodes is only a helper;
@@ -14,17 +14,23 @@
 //   c       concentration a / A, 0..1
 //   h       effective thickness V / A, m, as everywhere in the model
 //   V / a   slab thickness, m; ρ V / a is the node's mass per unit area
-//   u, v    velocity, m/s
-// The strain rate of the cells (numerics/cells.js) is not stored, and free drift does
-// not need it: it is computed for the map only.
+//   u, v    velocity, m/s: the mean over the sub-steps of the last step
+//   us, vs  velocity after the last sub-step, where the next step starts (model.js)
+//   rstate  the memory of the rheology, stress and damage: properties of the ice at the
+//           node, not amounts. They move with the node, and mix, weighted by ice area,
+//           where ice moves from one node to another
 //
 // The domain is fixed (mesh/outline.js). Outline nodes, on the coast and on the
 // open boundary, never move and never hold ice; they are numbered first. Their
 // cells are a strip of open water along the outline, half a cell wide.
 //
 // One time step dt:
-//   1. velocities from the momentum equation (physics/momentum.js); velocities of
-//      nodes without ice are smoothed out from the ice, as in the element scheme
+//   1. velocities. With a rheology that has stress: N sub-steps of dt / N, at fixed
+//      places: strain rate of the cells -> stress -> force on the nodes (numerics/
+//      cells.js) -> velocities from the momentum equation (physics/momentum.js). Free
+//      drift needs the momentum equation only, once. Velocities of nodes without ice
+//      are smoothed out from the ice, as in the element scheme. The stress then scales
+//      with 1 / area, as c and h do, with the change of area that the divergence gives
 //   2. nodes move. At the coast they stop, at a small distance (outline.js, GAP);
 //      at the open boundary they leave the domain with their ice ("exported")
 //   3. triangulation and cell areas at the new places. Nothing stops ice squeezing
@@ -32,7 +38,8 @@
 //      `maxPile` go back to where they were, with their neighbours
 //   4. neighbouring cells exchange ice (mesh/exchange.js). Where nodes slide past
 //      each other, their cells change although the ice neither opens nor closes;
-//      the exchange keeps concentration and thickness as they were
+//      the exchange keeps concentration and thickness as they were. Stress and damage
+//      stay with their node: the exchange would blur narrow fractures
 //   5. every `every` steps, or sooner if nodes move fast: renoding
 //   6. nodes with less than 5 % ice (WATER in mesh/renode.js) become open water, and
 //      their neighbours get the ice
@@ -40,35 +47,35 @@
 //      leaves the domain; elsewhere it ridges: a = A with the same volume, so the
 //      ice gets thicker (`ridged` counts the area that is lost in this way)
 
-import { geometry } from '../numerics/fem.js';
-import { cellWeights, cellStrainRate } from '../numerics/cells.js';
-import { coriolis, fillOpenWater, solveVelocity, PHYSICS } from '../physics/momentum.js';
+import { cellOperator, cellStrainRate, cellForce, cellSizes } from '../numerics/cells.js';
+import { coriolis, fillOpenWater, solveVelocity, PHYSICS, MIN_SLAB } from '../physics/momentum.js';
 import { CLOSED, OPEN } from '../mesh/generate.js';
 import { createOutline } from '../mesh/outline.js';
 import { triangulate, shares, cellPolygons } from '../mesh/voronoi.js';
 import { changeNodes } from '../mesh/flips.js';
 import { exchange } from '../mesh/exchange.js';
-import { renode, WATER } from '../mesh/renode.js';
+import { renode, mix, WATER } from '../mesh/renode.js';
 import { REMESH_DEFAULTS } from '../mesh/remesh.js';
 
-const OPEN_WATER_PASSES = 50;                         // as in the element scheme (model.js)
+const OPEN_WATER_PASSES = 50, MAX_SUBSTEPS = 5000;     // as in the element scheme (model.js)
 const PASSES = 4;                                     // renoding: repeated at most so many times
 const FAR = 0.2;                                      // renoding: due when nodes may have moved this far, × h
-const NODE = ['x', 'y', 'u', 'v', 'a', 'V'];          // what is stored per node
+const NODE = ['x', 'y', 'u', 'v', 'us', 'vs', 'a', 'V'];   // what is stored per node, besides rstate
 
 // mesh, ice: as for createModel (model.js); ice is per triangle of `mesh`. `inside`
 // is not needed here: the outline comes from the edges of the mesh.
-// opts: h (resolution, m), maxPile (m), remeshOn, remesh: { minEdge, maxEdge, every }
+// opts: h (resolution, m), params (of the rheology), maxPile (m), remeshOn,
+//   remesh: { minEdge, maxEdge, every }
 //   flow   (x, y, t) -> [u, v]: a given velocity of the ice instead of the
 //          momentum equation, for tests
 export function createNodalModel(mesh, ice, inside, rheology, opts = {}) {
-  requireFreeDrift(rheology);
   const h = opts.h ?? mesh.h ?? 50e3;                 // mesh resolution, m
   const outline = createOutline(mesh, h), { no } = outline;
-  const { a, V } = nodalIce(mesh, ice, outline);
+  const { a, V } = nodalIce(mesh, ice, outline), zeros = () => new Float64Array(a.length);
   const s = {
     x: Float64Array.from(outline.order, i => mesh.x[i]), y: Float64Array.from(outline.order, i => mesh.y[i]),
-    u: new Float64Array(a.length), v: new Float64Array(a.length), a, V,
+    u: zeros(), v: zeros(), us: zeros(), vs: zeros(), a, V,
+    rheology, rstate: rheology.createState(a.length, opts.params ?? {}),
     time: 0,
     exported: { area: 0, volume: 0 },
     ridged: 0,                                        // ice area lost to ridging, m²
@@ -81,9 +88,11 @@ export function createNodalModel(mesh, ice, inside, rheology, opts = {}) {
   let remeshOn = opts.remeshOn ?? true, remeshOpts = { ...REMESH_DEFAULTS, ...opts.remesh };
   let quiet = 0, path = 0;                            // steps until the next renoding, m moved since the last
   let work = null;                                    // arrays for the momentum equation
+  let substeps = 1;                                   // sub-steps used in the last step
+  const scratch = {};                                 // the rheology's scratch memory (prepare)
 
-  function step(dt, forcing) {
-    velocities(dt, forcing);
+  function step(dt, forcing, params) {
+    velocities(dt, forcing, params);
 
     // 2. move
     const old = s.mesh;
@@ -104,12 +113,13 @@ export function createNodalModel(mesh, ice, inside, rheology, opts = {}) {
       from = changeNodes(old, ox, oy, number);
       const stay = arr => arr.filter((_, i) => !left[i]);
       for (const k of NODE) s[k] = stay(s[k]);
+      for (const k of Object.keys(s.rstate)) s.rstate[k] = stay(s.rstate[k]);
       ox = stay(ox); oy = stay(oy);
     }
 
     // 3. triangulation at the new places
     connect(from);
-    limitPile(ox, oy);
+    if (s.rheology.pileGuard) limitPile(ox, oy);
 
     // 4. exchange of ice between neighbouring cells
     exchange(s, old, number, outline);
@@ -120,7 +130,7 @@ export function createNodalModel(mesh, ice, inside, rheology, opts = {}) {
       for (let pass = 0; pass < PASSES; pass++) {
         const r = renode(s, s.mesh, outline, remeshOpts);
         if (!r) break;
-        for (const k of [...NODE, 'mesh']) s[k] = r[k];
+        for (const k of [...NODE, 'rstate', 'mesh']) s[k] = r[k];
         s.renoding.passes++; s.renoding.inserted += r.inserted; s.renoding.removed += r.removed;
       }
     }
@@ -131,8 +141,8 @@ export function createNodalModel(mesh, ice, inside, rheology, opts = {}) {
   }
 
   // 1. velocities of all nodes
-  function velocities(dt, forcing) {
-    const { x, y, u, v, a, V } = s, n = x.length;
+  function velocities(dt, forcing, params) {
+    const { x, y, u, v, us, vs, a, V } = s, n = x.length;
     if (work?.mass.length !== n) {
       const F = () => new Float64Array(n);
       work = { mass: F(), cor: F(), zero: F(), tmp: new Float64Array(2 * n), fixed: new Uint8Array(n) };
@@ -141,25 +151,74 @@ export function createNodalModel(mesh, ice, inside, rheology, opts = {}) {
     const { mass, cor, zero, tmp, fixed } = work;
     for (let i = 0; i < n; i++) {
       mass[i] = a[i] > 0 ? PHYSICS.rhoIce * V[i] / a[i] : 0;
-      if (mass[i] === 0) u[i] = v[i] = 0;             // open water: filled in below
+      if (mass[i] === 0) u[i] = v[i] = us[i] = vs[i] = 0;   // open water: filled in below
     }
-    if (opts.flow) {
-      for (let i = no; i < n; i++) if (mass[i] > 0) [u[i], v[i]] = opts.flow(x[i], y[i], s.time);
-    } else {
-      coriolis(x, y, cor);
+    if (!opts.flow) coriolis(x, y, cor);
+    else for (let i = no; i < n; i++) if (mass[i] > 0) [us[i], vs[i]] = opts.flow(x[i], y[i], s.time);
+    const solve = (force, dt) => { if (!opts.flow) solveVelocity({ u: us, v: vs, mass, cor, fixed, ...force }, forcing, dt); };
+    let op = null;                                    // strain rate and force, if there is stress
+    if (s.rheology.noStress) {
       // drag of the new velocity: nodes that the coast stops start from rest every step
-      solveVelocity({ u, v, mass, rarea: zero, fx: zero, fy: zero, cor, fixed, newDrag: true }, forcing, dt);
-    }
+      solve({ rarea: zero, fx: zero, fy: zero, newDrag: true }, dt);
+      u.set(us); v.set(vs); substeps = 1;
+    } else runSubsteps(op = operator(), solve, dt, params, mass);
     // ice stops at the coast before its velocity spreads into the open water
     for (let i = no; i < n; i++) if (mass[i] > 0) meets(i, dt);
+    if (op) scaleStress(op, dt);
     // nodes on the open boundary get a velocity too, although they do not move
     fillOpenWater(u, v, mass, fixed, s.mesh.nb, OPEN_WATER_PASSES, tmp);
+    for (let i = 0; i < n; i++) if (mass[i] === 0) { us[i] = u[i]; vs[i] = v[i]; }
+  }
+
+  // 1. sub-steps with stress: new stress and damage, the velocities us, vs and their mean u, v
+  function runSubsteps(op, solve, dt, params, mass) {
+    const { x, y, u, v, us, vs, c, h: thick, mesh, rstate: state, rheology: rh } = s, n = x.length, F = () => new Float64Array(n);
+    // slab thickness of the lightest node that the stress of a cell moves: the limit for the
+    // sub-steps of the rheology depends on it (see model.js)
+    const hm = F(), slab = i => Math.max(MIN_SLAB, mass[i] / PHYSICS.rhoIce), { start, list } = mesh.nb;
+    for (let i = no; i < n; i++) {
+      hm[i] = slab(i);
+      for (let q = start[i]; q < start[i + 1]; q++) if (mass[list[q]] > 0) hm[i] = Math.min(hm[i], slab(list[q]));
+    }
+    const ctx = { ne: n, dt, dx: h, res, p: params, state, work: scratch, c, h: thick, hm, area: mesh.area,
+      ...cellSizes(x, y, mesh), exx: F(), eyy: F(), exy: F(), sxx: F(), syy: F(), sxy: F() };
+    substeps = rh.substeps ? Math.min(MAX_SUBSTEPS, Math.max(1, Math.ceil(rh.substeps(ctx)))) : 1;
+    if (rh.prepare) rh.prepare(ctx);                  // terms that stay fixed during the sub-steps
+    ctx.dt = dt / substeps;
+    const force = { fx: F(), fy: F(), rarea: mesh.area.map(A => 1 / A), newDrag: substeps === 1 };
+    u.fill(0); v.fill(0);
+    for (let k = 0; k < substeps; k++) {
+      cellStrainRate(op, us, vs, ctx.exx, ctx.eyy, ctx.exy);
+      rh.stress(ctx);
+      cellForce(op, ctx.sxx, ctx.syy, ctx.sxy, force.fx, force.fy);
+      solve(force, ctx.dt);
+      for (let i = no; i < n; i++) { u[i] += us[i]; v[i] += vs[i]; }
+    }
+    for (let i = no; i < n; i++) { u[i] /= substeps; v[i] /= substeps; }
+  }
+
+  // Strain rate and force as sums over neighbours, with the nodes where they are now (cells.js)
+  function operator() {
+    const water = Uint8Array.from(s.a, (ice, i) => (i < no ? outline.type[i] === OPEN : !(ice > 0)));
+    return cellOperator(s.x, s.y, s.mesh, no, water, s.h);
+  }
+
+  // 1. where the ice opens or closes in this step, the stress scales with the old / the new area,
+  // as c and h do (as in the neXtSIM code)
+  function scaleStress(op, dt) {
+    const { u, v, rstate: { sxx, syy, sxy } } = s, F = () => new Float64Array(u.length), exx = F(), eyy = F();
+    if (!sxx || !syy || !sxy) return;
+    cellStrainRate(op, u, v, exx, eyy, F());
+    for (let i = no; i < u.length; i++) {
+      const r = 1 / Math.max(0.5, 1 + dt * (exx[i] + eyy[i]));
+      sxx[i] *= r; syy[i] *= r; sxy[i] *= r;
+    }
   }
 
   // What does node i meet in this step (see outline.js)? The coast stops it.
   function meets(i, dt) {
     const { x, y, u, v } = s, met = outline.meets(x[i], y[i], x[i] + u[i] * dt, y[i] + v[i] * dt);
-    if (met === CLOSED) u[i] = v[i] = 0;
+    if (met === CLOSED) u[i] = v[i] = s.us[i] = s.vs[i] = 0;
     return met;
   }
 
@@ -182,7 +241,7 @@ export function createNodalModel(mesh, ice, inside, rheology, opts = {}) {
       let moved = 0;
       const back = i => {
         if (i < no || (x[i] === ox[i] && y[i] === oy[i])) return;
-        x[i] = ox[i]; y[i] = oy[i]; u[i] = v[i] = 0; moved++;
+        x[i] = ox[i]; y[i] = oy[i]; u[i] = v[i] = s.us[i] = s.vs[i] = 0; moved++;
       };
       for (let i = no; i < x.length; i++) {
         if (!(a[i] > area[i]) || openNb[i] || V[i] / area[i] <= maxPile) continue;
@@ -202,8 +261,12 @@ export function createNodalModel(mesh, ice, inside, rheology, opts = {}) {
       if (!(a[i] > 0) || enough(i)) continue;
       const to = nb.list.subarray(nb.start[i], nb.start[i + 1]).filter(enough);
       if (!to.length) continue;
-      for (const j of to) { a[j] += a[i] / to.length; V[j] += V[i] / to.length; }
+      for (const j of to) {
+        mix(s.rstate, j, a[j], s.rstate, i, a[i] / to.length);
+        a[j] += a[i] / to.length; V[j] += V[i] / to.length;
+      }
       a[i] = V[i] = 0;
+      for (const arr of Object.values(s.rstate)) arr[i] = 0;
     }
   }
 
@@ -234,27 +297,27 @@ export function createNodalModel(mesh, ice, inside, rheology, opts = {}) {
     if (o.remesh) { remeshOpts = { ...REMESH_DEFAULTS, ...o.remesh }; quiet = 0; }
   }
 
-  function setRheology(r) { requireFreeDrift(r); }
-  function setPool() {}                               // one thread is enough without sub-steps
-
-  // Strain rate { exx, eyy, exy } of the cells, 1/s, from the motion in the last step
-  function strainRate() {
-    const { x, y, u, v, a, mesh } = s, { tri } = mesh, n = x.length, ne = tri.length / 3, F = k => new Float64Array(k);
-    const g = { area: F(ne), nx: F(3 * ne), ny: F(3 * ne) }, e = { exx: F(n), eyy: F(n), exy: F(n) };
-    const water = Uint8Array.from(a, (ice, i) => (i < no ? outline.type[i] === OPEN : !(ice > 0)));
-    geometry(x, y, tri, g);
-    cellStrainRate(u, v, tri, cellWeights(mesh, no, water), g, { exx: F(ne), eyy: F(ne), exy: F(ne) }, e.exx, e.eyy, e.exy);
-    return e;
+  function setRheology(r, params) {
+    s.rheology = r;
+    s.rstate = r.createState(s.x.length, params);
   }
+  function setPool() {}                               // one thread only, so far
 
-  // For display: the polygons of the cells (see cellPolygons), and per node, like c
-  // and h, the divergence `div` and the maximum shear strain rate `shear` (see model.js)
+  // For display: the polygons of the cells (see cellPolygons), and per node, like c and h,
+  // the fields of the element scheme (see model.js): div, shear, sN, tau, and damage d if the
+  // rheology has it. The strain rate comes from the motion in the last step
   function fields() {
-    const { start, px, py, side } = cellPolygons(s.x, s.y, s.mesh, outline), { exx, eyy, exy } = strainRate();
+    const { start, px, py, side } = cellPolygons(s.x, s.y, s.mesh, outline), F = () => new Float64Array(s.x.length);
+    const exx = F(), eyy = F(), exy = F(), { sxx = F(), syy = F(), sxy = F(), d } = s.rstate;
+    const shear = (xx, yy, xy) => Math.sqrt((xx - yy) ** 2 + 4 * xy ** 2);
+    cellStrainRate(operator(), s.u, s.v, exx, eyy, exy);
     return {
       cellStart: start, cellX: px, cellY: py, cellSide: side,
       div: Float32Array.from(exx, (xx, i) => xx + eyy[i]),
-      shear: Float32Array.from(exx, (xx, i) => Math.sqrt((xx - eyy[i]) ** 2 + 4 * exy[i] ** 2)),
+      shear: Float32Array.from(exx, (xx, i) => shear(xx, eyy[i], exy[i])),
+      sN: Float32Array.from(sxx, (xx, i) => 0.5 * (xx + syy[i])),
+      tau: Float32Array.from(sxx, (xx, i) => 0.5 * shear(xx, syy[i], sxy[i])),
+      ...(d && { d: Float32Array.from(d) }),
     };
   }
 
@@ -267,15 +330,11 @@ export function createNodalModel(mesh, ice, inside, rheology, opts = {}) {
     }
     return {
       time: s.time, area, volume, hmax, vmax, vmean: vsum / n, exported: s.exported, ridged: s.ridged,
-      nodes: n, triangles: s.tri.length / 3, res, substeps: 1, threads: 1, renoding: { ...s.renoding },
+      nodes: n, triangles: s.tri.length / 3, res, substeps, threads: 1, renoding: { ...s.renoding },
     };
   }
 
   return { state: s, outline, step, stats, fields, setRheology, setOptions, setPool };
-}
-
-function requireFreeDrift(rheology) {
-  if (rheology.id !== 'freedrift') throw new Error('the nodal scheme works with free drift only, so far');
 }
 
 // Ice of each node's cell from the ice of the triangles of `mesh`: ice area and

@@ -8,6 +8,10 @@
 //
 // All per-element arrays are typed arrays of length ne (number of triangles).
 //
+// Nodal scheme: there (model/nodal.js) the elements are the Voronoi cells of the nodes,
+// and everything below that is said of a triangle holds for a cell. Its size is the mean
+// distance to its neighbours, and its altitude the smallest one of the triangles around.
+//
 // Threads: the model may call prepare() and stress() in several threads at
 // once, each with its own contiguous range of triangles: ctx.ne is then the
 // size of the range, and the arrays in ctx (state included) are views of it.
@@ -50,6 +54,10 @@ export default {
   // compression (like free drift): the model then stops nodes that would pile
   // ice up beyond the "largest slab thickness" setting.
   pileGuard: false,
+
+  // Optional. Set true if there is never any stress (free drift). The nodal scheme then
+  // solves the momentum equation only.
+  noStress: false,
 
   // Optional. Called once per model step, before the sub-steps, with the same
   // ctx as stress() (but ctx.dt is the full step). Use it to precompute terms

@@ -49,18 +49,25 @@
       <label for="rheology">Rheology</label>
       <select id="rheology"></select>
       <p class="hint" id="rheology-about"></p>
+      <p class="hint" data-scheme="nodes" hidden>With ice on the nodes (Numerics tab), only free drift is available so far.</p>
       <div id="rheology-params"></div>
     </section>
     <section class="tab" id="tab-numerics" hidden>
       <h2>Scheme</h2>
-      <p class="hint">Lagrangian P1 finite elements: velocities on nodes, ice and stress on triangles; nodes move with the ice. Water drag and Coriolis are implicit.</p>
+      <label for="scheme">Ice is stored on</label>
+      <select id="scheme">
+        <option value="elements" selected>Elements (triangles)</option>
+        <option value="nodes">Nodes (Voronoi cells), free drift only</option>
+      </select>
+      <p class="hint" data-scheme="elements">Lagrangian P1 finite elements: velocities on nodes, ice and stress on triangles; nodes move with the ice. Water drag and Coriolis are implicit.</p>
+      <p class="hint" data-scheme="nodes" hidden>Everything is stored on the nodes, which move with the ice. Each node carries the ice of its Voronoi cell, the area closer to it than to any other node; the map shows these cells. Nodes on the coast and on the open boundary hold no ice, so a strip of open water, half a cell wide, stays along them. Water drag and Coriolis are implicit.</p>
       <label for="dt">Time step, s</label>
       <input id="dt" type="number" value="900" min="10" max="7200" step="10">
       <label for="steps-per-frame">Time steps per screen update</label>
       <input id="steps-per-frame" type="number" value="10" min="1" max="200" step="1">
       <label for="max-pile">Free drift: largest slab thickness from pile-up, m</label>
       <input id="max-pile" type="number" value="20" min="2" max="100" step="1">
-      <p class="hint">Without internal stress nothing stops ice squeezing into the coast. A node stops when moving it would make the slab thickness (effective thickness / concentration) in a triangle larger than this.</p>
+      <p class="hint">Without internal stress nothing stops ice squeezing into the coast. A node stops when moving it would make the slab thickness (effective thickness / concentration) in a triangle or cell larger than this.</p>
       <h2>Parallel threads</h2>
       <label for="threads">Threads for the sub-steps</label>
       <input id="threads" type="number" value="2" min="1" max="16" step="1">
@@ -133,7 +140,8 @@
       <input id="remesh-angle" type="number" value="20" min="5" max="40" step="1">
       <label for="remesh-every">Check the mesh every, time steps</label>
       <input id="remesh-every" type="number" value="8" min="1" max="100" step="1">
-      <p class="hint">Collapse, split, flip and trim act on a few triangles at a time; ice area and volume are moved to the new triangles exactly (polygon overlap). Land nodes never move.</p>
+      <p class="hint" data-scheme="elements">Collapse, split, flip and trim act on a few triangles at a time; ice area and volume are moved to the new triangles exactly (polygon overlap). Land nodes never move.</p>
+      <p class="hint" data-scheme="nodes" hidden>With ice on the nodes there is no mesh to repair. Instead, one of two nodes closer together than the first limit is removed, and a node is added between two that are further apart than the second. Ice area and volume are conserved. The angle is not used.</p>
       <div class="setup-group" data-setup="arctic">
       <h2>Initial ice</h2>
       <p class="hint" id="init-source"></p>

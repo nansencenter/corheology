@@ -94,11 +94,15 @@ test('no cell jumps when the triangulation flips an edge', () => {
   assert.ok(jump < 0.02, `a cell changed by ${(100 * jump).toFixed(1)} % in one step`);
 });
 
-test('the polygons for drawing have the areas of the cells', () => {
-  const { x, y, outline } = start(arctic, 50e3), rand = random(3);
+test('the polygons for drawing have the areas of the cells; each side is drawn once', () => {
+  const { x, y, outline } = start(arctic, 50e3), { no } = outline, rand = random(3);
   for (let k = 0; k < 5; k++) shake(x, y, outline, 15e3, rand);
-  const m = triangulate(x, y, outline), { start: s, px, py } = cellPolygons(x, y, m, outline);
-  assert.equal(s[outline.no], 0, 'none for outline nodes');
+  const m = triangulate(x, y, outline), { start: s, px, py, side } = cellPolygons(x, y, m, outline);
+  assert.equal(s[no], 0, 'none for outline nodes');
+  let pairs = 0;                                           // neighbours, not both on the outline
+  for (let i = no; i < x.length; i++)
+    for (let q = m.nb.start[i]; q < m.nb.start[i + 1]; q++) if (m.nb.list[q] < no || m.nb.list[q] > i) pairs++;
+  assert.equal(side.reduce((a, b) => a + b, 0), pairs, 'one side per pair of neighbours');
   for (let i = outline.no; i < x.length; i++) {
     let A = 0;
     for (let k = s[i]; k < s[i + 1]; k++) {

@@ -66,6 +66,34 @@ $('rheology').addEventListener('change', e => {
   restart();
 });
 
+// --- scheme (Numerics tab): ice on triangles, or on nodes (model/nodal.js) ---
+// The nodal scheme has no internal stress yet: free drift only, and no strain
+// rate, stress or damage to show. The choices it replaces come back afterwards.
+const NODAL_FIELDS = ['effective', 'concentration', 'speed', 'none'];
+const replaced = {};
+function showScheme() {
+  const nodal = $('scheme').value === 'nodes';
+  for (const el of document.querySelectorAll('[data-scheme]')) el.hidden = el.dataset.scheme !== $('scheme').value;
+  for (const o of $('rheology').options) o.disabled = nodal && o.value !== 'freedrift';
+  for (const o of $('field').options) o.disabled = nodal && !NODAL_FIELDS.includes(o.value);
+  $('remesh-angle').disabled = nodal;
+  for (const [id, value] of [['rheology', 'freedrift'], ['field', 'concentration']]) {
+    const el = $(id);
+    if (nodal && el.selectedOptions[0].disabled) { replaced[id] = el.value; el.value = value; }
+    else if (!nodal && replaced[id]) {
+      if (el.value === value) el.value = replaced[id];
+      delete replaced[id];
+    }
+  }
+  rheology = byId($('rheology').value);
+  showRheology();
+}
+$('scheme').addEventListener('change', () => {
+  showScheme();
+  map.layers.field = $('field').value;
+  restart();
+});
+
 // --- settings from the address (link.js), before anything is built ----------
 const defaults = captureDefaults({ rheology: rheology.id });
 const link = readLink();
@@ -78,7 +106,7 @@ for (const [k, v] of Object.entries(link.params)) {
   if (d) rheologyValues[k] = Math.min(d.max ?? Infinity, Math.max(d.min ?? -Infinity, v));
 }
 applyInputs(link.inputs);
-showRheology();
+showScheme();
 
 // --- state ------------------------------------------------------------------
 const map = createMap($('map'));
@@ -164,10 +192,10 @@ function restart() {
   stop();
   const ice = isFunnel() ? funnelIce(mesh, domain)
     : initialIce(mesh, sic0, sit0, { hMin: num('h-min'), sicFull: num('sic-full') });
-  const { x, y, bnd, tri, rings, h } = mesh;
+  const { x, y, bnd, tri, edges, edgeType, rings, h } = mesh;
   worker.postMessage({
-    type: 'init', mesh: { x, y, bnd, tri, rings, h }, ice,
-    rheologyId: rheology.id, params: paramValues(rheology, rheologyValues),
+    type: 'init', mesh: { x, y, bnd, tri, edges, edgeType, rings, h }, ice,
+    scheme: $('scheme').value, rheologyId: rheology.id, params: paramValues(rheology, rheologyValues),
   });
   sendSettings();
 }
@@ -223,8 +251,13 @@ function show(state, s) {
     ['Drift speed mean / max', `${fmt(s.vmean, '', 2)} / ${fmt(s.vmax, 'm/s', 2)}`],
     ['Nodes / triangles', `${fmt(s.nodes)} / ${fmt(s.triangles)}`],
     ...(s.substeps > 1 ? [['Sub-steps per time step / threads', `${fmt(s.substeps)} / ${fmt(s.threads)}`]] : []),
-    ['Remeshing: collapses', fmt(s.remeshing.collapses)],
-    ['splits / flips / trims', `${fmt(s.remeshing.splits)} / ${fmt(s.remeshing.flips)} / ${fmt(s.remeshing.trims)}`],
+    ...(s.remeshing ? [
+      ['Remeshing: collapses', fmt(s.remeshing.collapses)],
+      ['splits / flips / trims', `${fmt(s.remeshing.splits)} / ${fmt(s.remeshing.flips)} / ${fmt(s.remeshing.trims)}`],
+    ] : [                                       // nodal scheme
+      ['Ice area lost to ridging', fmt(s.ridged / 1e12, 'million km²', 2)],
+      ['Nodes added / removed', `${fmt(s.renoding.inserted)} / ${fmt(s.renoding.removed)}`],
+    ]),
   ]);
 }
 

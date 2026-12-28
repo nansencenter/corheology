@@ -2,7 +2,8 @@
 // page stays responsive at any mesh size.
 //
 // Messages in (from main.js):
-//   { type: 'init', mesh, ice, rheologyId, params }   build a new model
+//   { type: 'init', mesh, ice, scheme, rheologyId, params }   build a new model;
+//                      scheme: 'elements' (model/model.js) or 'nodes' (model/nodal.js)
 //   { type: 'settings', forcing, params, dt, stepsPerFrame, maxPile, remeshOn, remesh, threads }
 //                                                      update, also while running
 //   { type: 'run' } / { type: 'stop' }
@@ -12,6 +13,7 @@
 //   { type: 'error', message }
 
 import { createModel } from '../model/model.js';
+import { createNodalModel } from '../model/nodal.js';
 import { makeInsideTest } from '../mesh/generate.js';
 import { byId } from '../rheology/index.js';
 import { createPool } from '../model/pool.js';
@@ -38,7 +40,8 @@ function snapshot() {
   const state = {
     x: s.x.slice(), y: s.y.slice(), u: s.u.slice(), v: s.v.slice(),
     tri: s.tri.slice(), c: s.c.slice(), h: s.h.slice(),
-    ...model.fields(),                       // div, shear, sN, tau (and d): see model.js
+    ...model.fields(),                       // div, shear, sN, tau (and d): see model.js;
+                                             // nodal scheme: the cells, see nodal.js
   };
   waitingForDraw = true; pending = false;
   postMessage({ type: 'snapshot', state, stats: model.stats(), running },
@@ -68,7 +71,8 @@ onmessage = ({ data: m }) => {
   if (m.type === 'init') {
     running = false;
     const mesh = { ...m.mesh, inside: makeInsideTest(m.mesh.rings, m.mesh.h / 4) };
-    model = createModel(mesh, m.ice, mesh.inside, byId(m.rheologyId), { params: m.params, h: mesh.h });
+    const create = m.scheme === 'nodes' ? createNodalModel : createModel;
+    model = create(mesh, m.ice, mesh.inside, byId(m.rheologyId), { params: m.params, h: mesh.h });
     if (settings) model.setOptions(settings);
     if (pool && !pool.broken) model.setPool(pool);
     waitingForDraw = false;

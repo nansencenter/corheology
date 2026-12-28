@@ -110,10 +110,13 @@ export function shares(x, y, a, b, c, outA, outB, outC, w) {
 // Polygons of the cells of the interior nodes, for drawing: the corners of cell
 // i are (px[k], py[k]), start[i] ≤ k < start[i + 1], counter-clockwise. They are
 // the circumcentres of the triangles around the node, cut off at the outline.
-// Outline nodes get no polygon (their cells are open water).
+// Outline nodes get no polygon (their cells are open water). To draw every line
+// once, side[k] is 1 if cell i draws the side from corner k to the next one, 0 if
+// the neighbour draws it (or if it lies on the outline).
 export function cellPolygons(x, y, { T, H, keep }, { no, from }) {
   const n = x.length, start = new Int32Array(n + 1);
-  const px = new Float32Array(T.length + from.length), py = new Float32Array(T.length + from.length);
+  const most = T.length + from.length;                     // corners: one per triangle and node, or two
+  const px = new Float32Array(most), py = new Float32Array(most), side = new Uint8Array(most);
   const at = new Int32Array(n).fill(-1);                   // a half-edge that starts at each node
   for (let e = 0; e < T.length; e++) if (keep[(e / 3) | 0]) at[T[e]] = e;
   let k = 0;
@@ -134,11 +137,12 @@ export function cellPolygons(x, y, { T, H, keep }, { no, from }) {
         const q = 1 / (2 * (ax * by - ay * bx));
         px[k] = x[i] + (by * a2 - ay * b2) * q; py[k++] = y[i] + (ax * b2 - bx * a2) * q;
       }
+      side[k - 1] = b < no || b > i ? 1 : 0;               // shared with cell b
       e = H[prev(e)];
     } while (e !== at[i] && e >= 0);
   }
   start[n] = k;
-  return { start, px: px.slice(0, k), py: py.slice(0, k) };
+  return { start, px: px.slice(0, k), py: py.slice(0, k), side: side.slice(0, k) };
 }
 
 // Which triangles are inside the domain (1) or not (0)? No edge crosses the

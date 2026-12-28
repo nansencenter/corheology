@@ -193,8 +193,8 @@ export function createNodalModel(mesh, ice, inside, rheology, opts = {}) {
 
   // For display: the polygons of the cells (see cellPolygons); c and h are per node
   function fields() {
-    const { start, px, py } = cellPolygons(s.x, s.y, s.mesh, outline);
-    return { cellStart: start, cellX: px, cellY: py };
+    const { start, px, py, side } = cellPolygons(s.x, s.y, s.mesh, outline);
+    return { cellStart: start, cellX: px, cellY: py, cellSide: side };
   }
 
   function stats() {

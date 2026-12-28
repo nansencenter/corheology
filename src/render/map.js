@@ -1,5 +1,6 @@
 // Draws the Arctic map: SIC background, land, model domain, boundaries,
-// graticule, and the running model (ice fields on the moving mesh, drift arrows).
+// graticule, and the running model (ice fields on the moving mesh or, in the nodal
+// scheme, on the Voronoi cells of the nodes; drift arrows).
 // Everything is drawn in model coordinates (LAEA x, y in metres) through one
 // view transform, so later layers (mesh, ice fields) can reuse `view`.
 // The view can be zoomed (wheel, pinch) and panned (drag); double-click resets.
@@ -33,7 +34,8 @@ export function createMap(canvas) {
     draw();
   }
 
-  // live model state: { x, y, u, v, tri, c, h }
+  // live model state: { x, y, u, v, tri, c, h }, with the cells of the nodes
+  // (cellStart, cellX, cellY, cellSide: model/nodal.js) if c and h are per node
   function setModel(state) { model = state; draw(); }
 
   const R_FIT = -fromLatLon(62, 0)[1];     // whole view: a little beyond 65N
@@ -60,6 +62,13 @@ export function createMap(canvas) {
   const offscreen = (x, y, a, b, c) =>
     (x[a] < vis.x0 && x[b] < vis.x0 && x[c] < vis.x0) || (x[a] > vis.x1 && x[b] > vis.x1 && x[c] > vis.x1) ||
     (y[a] < vis.y0 && y[b] < vis.y0 && y[c] < vis.y0) || (y[a] > vis.y1 && y[b] > vis.y1 && y[c] > vis.y1);
+
+  function cellOffscreen({ cellStart, cellX, cellY }, i) {
+    let beyond = 15;                             // edges of the screen that all corners are beyond
+    for (let k = cellStart[i]; k < cellStart[i + 1]; k++)
+      beyond &= (cellX[k] < vis.x0) | (cellX[k] > vis.x1) << 1 | (cellY[k] < vis.y0) << 2 | (cellY[k] > vis.y1) << 3;
+    return beyond !== 0;
+  }
 
   function draw() {
     const dpr = devicePixelRatio || 1;
@@ -100,14 +109,14 @@ export function createMap(canvas) {
     if (model && FIELDS[layers.field]) drawColorbar(FIELDS[layers.field], width, height);
   }
 
-  // fill triangles by value; triangles are grouped into colour bins (fast)
+  // fill triangles (or cells) by value; they are grouped into colour bins (fast)
   function drawField(F) {
-    const { x, y, tri } = model;
-    const ne = tri.length / 3, NB = 48;
+    const { x, y, tri, cellStart, cellX, cellY } = model;
+    const ne = model.c.length, NB = 48;
     const bins = Array.from({ length: NB }, () => []);
     for (let e = 0; e < ne; e++) {
       if (!(model.c[e] > 0)) continue;           // open water: show the ocean
-      if (offscreen(x, y, tri[3 * e], tri[3 * e + 1], tri[3 * e + 2])) continue;
+      if (cellStart ? cellOffscreen(model, e) : offscreen(x, y, tri[3 * e], tri[3 * e + 1], tri[3 * e + 2])) continue;
       const t = (F.value(model, e) - F.min) / (F.max - F.min);
       bins[Math.max(0, Math.min(NB - 1, Math.floor(t * NB)))].push(e);
     }
@@ -122,9 +131,17 @@ export function createMap(canvas) {
         const k1 = Math.min(list.length, k0 + CHUNK);
         ctx.beginPath();
         for (let k = k0; k < k1; k++) {
-          const e = list[k], a = tri[3 * e], b2 = tri[3 * e + 1], c = tri[3 * e + 2];
-          ctx.moveTo(sx(x[a]), sy(y[a])); ctx.lineTo(sx(x[b2]), sy(y[b2]));
-          ctx.lineTo(sx(x[c]), sy(y[c])); ctx.closePath();
+          const e = list[k];
+          if (cellStart) {
+            const q0 = cellStart[e];
+            ctx.moveTo(sx(cellX[q0]), sy(cellY[q0]));
+            for (let q = q0 + 1; q < cellStart[e + 1]; q++) ctx.lineTo(sx(cellX[q]), sy(cellY[q]));
+          } else {
+            const a = tri[3 * e], b2 = tri[3 * e + 1], c = tri[3 * e + 2];
+            ctx.moveTo(sx(x[a]), sy(y[a])); ctx.lineTo(sx(x[b2]), sy(y[b2]));
+            ctx.lineTo(sx(x[c]), sy(y[c]));
+          }
+          ctx.closePath();
         }
         ctx.fill();
         ctx.stroke();                            // stroke hides hairline seams
@@ -149,10 +166,13 @@ export function createMap(canvas) {
 
   // drift arrows on a ~44 px screen lattice
   function drawArrows() {
-    const { x, y, u, v, tri, c } = model;
-    const hasIce = new Uint8Array(x.length);   // only nodes touching ice get arrows
-    for (let e = 0; e < c.length; e++)
-      if (c[e] > 0) hasIce[tri[3 * e]] = hasIce[tri[3 * e + 1]] = hasIce[tri[3 * e + 2]] = 1;
+    const { x, y, u, v, tri, c, cellStart } = model;
+    const hasIce = new Uint8Array(x.length);   // only nodes with ice, or touching it, get arrows
+    for (let e = 0; e < c.length; e++) {
+      if (!(c[e] > 0)) continue;
+      if (cellStart) hasIce[e] = 1;
+      else hasIce[tri[3 * e]] = hasIce[tri[3 * e + 1]] = hasIce[tri[3 * e + 2]] = 1;
+    }
     const cell = 44, seen = new Set(), scale = 30 / 0.3; // 0.3 m/s -> 30 px
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)'; ctx.lineWidth = 1.3;
     ctx.beginPath();
@@ -194,8 +214,9 @@ export function createMap(canvas) {
   }
 
   function drawMesh(m) {
-    const { x, y } = m, E = uniqueEdges(m.tri), CHUNK = 2000;
     ctx.strokeStyle = C.mesh; ctx.lineWidth = 0.6;
+    if (m.cellStart) { drawCells(m); return; }
+    const { x, y } = m, E = uniqueEdges(m.tri), CHUNK = 2000;
     for (let k0 = 0; k0 < E.length; k0 += 2 * CHUNK) {
       ctx.beginPath();
       for (let k = k0; k < Math.min(E.length, k0 + 2 * CHUNK); k += 2) {
@@ -203,6 +224,24 @@ export function createMap(canvas) {
         if ((x[a] < vis.x0 && x[b] < vis.x0) || (x[a] > vis.x1 && x[b] > vis.x1) ||
           (y[a] < vis.y0 && y[b] < vis.y0) || (y[a] > vis.y1 && y[b] > vis.y1)) continue;
         ctx.moveTo(sx(x[E[k]]), sy(y[E[k]])); ctx.lineTo(sx(x[E[k + 1]]), sy(y[E[k + 1]]));
+      }
+      ctx.stroke();
+    }
+  }
+
+  // outlines of the cells, each line once and in chunks, as above
+  function drawCells(m) {
+    const { cellStart, cellX, cellY, cellSide } = m, n = cellStart.length - 1, CHUNK = 700;
+    for (let i0 = 0; i0 < n; i0 += CHUNK) {
+      ctx.beginPath();
+      for (let i = i0; i < Math.min(n, i0 + CHUNK); i++) {
+        if (cellOffscreen(m, i)) continue;
+        const k0 = cellStart[i], k1 = cellStart[i + 1];
+        for (let k = k0; k < k1; k++) {
+          if (!cellSide[k]) continue;
+          const q = k + 1 < k1 ? k + 1 : k0;
+          ctx.moveTo(sx(cellX[k]), sy(cellY[k])); ctx.lineTo(sx(cellX[q]), sy(cellY[q]));
+        }
       }
       ctx.stroke();
     }
@@ -382,11 +421,14 @@ const ICE = ramp([[0, [32, 70, 120]], [0.3, [70, 130, 180]], [0.65, [160, 205, 2
 const DIV = ramp([[0, [40, 80, 190]], [0.35, [110, 160, 230]], [0.5, [235, 235, 235]], [0.65, [240, 150, 110]], [1, [200, 40, 40]]]);
 const HOT = ramp([[0, [60, 40, 110]], [0.45, [200, 70, 100]], [0.75, [245, 150, 80]], [1, [255, 235, 150]]]);
 
+// value on triangle e of f, given on the nodes; a cell (nodal scheme) has the value of its node e
 const nodeMean = (m, e, f) => {
+  if (m.cellStart) return f(e);
   const t = m.tri;
   return (f(t[3 * e]) + f(t[3 * e + 1]) + f(t[3 * e + 2])) / 3;
 };
-// Fields drawn on triangles. Notation (as in the whole model):
+// Fields drawn on triangles or, in the nodal scheme, on the cells of the nodes.
+// Notation (as in the whole model):
 //   c  concentration, 0..1
 //   h  effective thickness = ice volume per unit area, m
 //   slab thickness (thickness of the ice itself) = h / c

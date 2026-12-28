@@ -92,6 +92,18 @@ on a static host.
   slivers on the mesh outline are trimmed. Ice is moved to the new triangles by
   exact polygon overlap, so ice area and volume are conserved to rounding error.
   Land nodes never move.
+- **Nodal scheme (experimental, free drift only).** The Numerics tab offers a
+  second scheme, which stores everything on the nodes. Each node carries the
+  ice area and volume of its Voronoi cell, the area closer to it than to any
+  other node; the map then shows these cells. The triangulation only tells
+  which nodes are neighbours and is made anew every step. Instead of
+  remeshing, nodes are added where they get sparse and removed where they
+  crowd, which conserves ice area and volume. The outline of the domain stays
+  fixed: nodes stop at the coast, and ice leaves through the open boundary.
+  Nodes on the outline hold no ice, so a strip of open water, half a cell
+  wide, stays along it (about 4% of the domain at 20 km). Known weakness: when
+  compact ice shears, the cells change their area although the ice does not
+  converge, and a little of it ridges (1.2% of its area at 26% shear).
 - **Threads.** The sub-steps (strain rate, stress, forces, velocities) can
   be shared between threads, each taking a compact patch of the mesh; set the
   number in the Numerics tab (default 2). At 10 km, BBM runs 1.85× faster on
@@ -116,10 +128,12 @@ src/
   app/        user interface (main.js); the model runs in a Web Worker (worker.js)
   model/      initial ice on the mesh; one time step of the Lagrangian model
               (model.js), the sub-step loop (substep.js), threads (pool.js,
-              helper.js)
+              helper.js); the nodal scheme (nodal.js)
   geo/        projection, coastline, land mask
   mesh/       initial mesh (generate.js), local remeshing (remesh.js),
-              spatial numbering for speed (order.js)
+              spatial numbering for speed (order.js); for the nodal scheme:
+              fixed outline (outline.js), Voronoi cells (voronoi.js), adding
+              and removing nodes (renode.js)
   numerics/   discretisation on triangles, time stepping
   physics/    momentum equation, wind, water drag, Coriolis
   rheology/   one file per rheology, plus a registry (index.js)

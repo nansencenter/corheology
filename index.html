@@ -141,7 +141,7 @@
       <label for="remesh-every">Check the mesh every, time steps</label>
       <input id="remesh-every" type="number" value="8" min="1" max="100" step="1">
       <p class="hint" data-scheme="elements">Collapse, split, flip and trim act on a few triangles at a time; ice area and volume are moved to the new triangles exactly (polygon overlap). Land nodes never move.</p>
-      <p class="hint" data-scheme="nodes" hidden>With ice on the nodes there is no mesh to repair. Instead, one of two nodes closer together than the first limit is removed, and a node is added between two that are further apart than the second. Ice area and volume are conserved. The angle is not used.</p>
+      <p class="hint" data-scheme="nodes" hidden>With ice on the nodes there is no mesh to repair. Instead, one of two nodes closer together than the first limit is removed, and a node is added between two that are further apart than the second. Ice area and volume are conserved. The check also runs sooner when nodes move fast. The angle is not used.</p>
       <div class="setup-group" data-setup="arctic">
       <h2>Initial ice</h2>
       <p class="hint" id="init-source"></p>

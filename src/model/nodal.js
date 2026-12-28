@@ -47,7 +47,8 @@ const PASSES = 4;                                     // renoding: repeated at m
 const FAR = 0.2;                                      // renoding: due when nodes may have moved this far, × h
 const NODE = ['x', 'y', 'u', 'v', 'a', 'V'];          // what is stored per node
 
-// mesh, ice: as for createModel (model.js); ice is per triangle of `mesh`.
+// mesh, ice: as for createModel (model.js); ice is per triangle of `mesh`. `inside`
+// is not needed here: the outline comes from the edges of the mesh.
 // opts: h (resolution, m), maxPile (m), remeshOn, remesh: { minEdge, maxEdge, every }
 //   flow   (x, y, t) -> [u, v]: a given velocity of the ice instead of the
 //          momentum equation, for tests

@@ -67,6 +67,13 @@ export default {
   // ctx.ne is larger than your arrays (they may be longer than ne).
   prepare(ctx) {},
 
+  // Optional. Write the elastic stiffness of each element at the start of the step, Pa, into
+  // out. The nodal scheme uses it to damp motion that zigzags from node to node, which the
+  // strain rate of the cells does not show (numerics/cells.js); without it there is no damping.
+  // Called once per step after prepare(), with the same ctx, on one thread.
+  // Leave it out if the rheology is not elastic.
+  stiffness({ ne, p }, out) { for (let e = 0; e < ne; e++) out[e] = p.E; },
+
   // Per-element memory, e.g. stress for elastic rheologies or damage.
   createState(ne, p) {
     return { sxx: new Float64Array(ne), syy: new Float64Array(ne), sxy: new Float64Array(ne) };

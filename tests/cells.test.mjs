@@ -1,11 +1,11 @@
-// Strain rate and force on the nodes, for the nodal scheme (src/numerics/cells.js).
+// Strain rate, force and damping on the nodes, for the nodal scheme (src/numerics/cells.js).
 // Run with: node --test tests/
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateMesh, OPEN } from '../src/mesh/generate.js';
 import { createOutline } from '../src/mesh/outline.js';
 import { triangulate } from '../src/mesh/voronoi.js';
-import { cellWeights, cellOperator, cellStrainRate, cellForce, cellSizes } from '../src/numerics/cells.js';
+import { cellWeights, cellOperator, cellStrainRate, cellForce, cellSizes, arrays } from '../src/numerics/cells.js';
 
 // a square, open on the right, with a cape on the left
 const L = 800e3, domain = { rings: [{
@@ -85,11 +85,8 @@ test('ice edge: the velocity of the open water makes no difference, but the coas
   const any = Array.from({ length: n }, () => [rand(), rand()]);   // any velocity, m/s
 
   const linear = strain(s, (X, Y, i) => (water[i] ? any[i] : [0.1 + 3e-7 * X - 9e-7 * Y, -0.2 + 2e-7 * X - 1e-6 * Y]), water);
-  const { weight } = cellWeights(s.mesh, no, water), sum = new Float64Array(n);
-  tri.forEach((i, q) => {
-    sum[i] += weight[q];
-    if (wet[i]) assert.ok(weight[q] >= 0, `node ${i} at the ice edge: a true mean has no negative weights, ${weight[q]}`);
-  });
+  const { weight, size } = cellWeights(s.mesh, no, water), whole = cellWeights(s.mesh, no, new Uint8Array(n)).size, sum = new Float64Array(n);
+  tri.forEach((i, q) => { sum[i] += weight[q]; });
   let edge = 0;
   for (let i = 0; i < n; i++) {
     const some = i >= no && !water[i] && dry[i];
@@ -108,19 +105,25 @@ test('ice edge: the velocity of the open water makes no difference, but the coas
     if (water[i]) continue;
     if (!wet[i]) e(i).forEach((v, k) => assert.ok(Math.abs(v - all(i)[k]) < 1e-18, `node ${i}, away from open water, does not change`));
     const atCoast = nb.list.subarray(nb.start[i], nb.start[i + 1]).some(j => j < no && !water[j]);
-    if (!atCoast) assert.ok(e(i).every(v => Math.abs(v) < 1e-18), `node ${i}, away from the coast, does not deform: ${e(i)}`);
-    else if (!wet[i]) { coast++; assert.ok(Math.hypot(...e(i)) > 1e-7, `node ${i} at the coast deforms: ${e(i)}`); }
+    if (!atCoast) {
+      assert.ok(e(i).every(v => Math.abs(v) < 1e-18), `node ${i}, away from the coast, does not deform: ${e(i)}`);
+      assert.ok(Math.abs(size[i] / whole[i] - 1) < 1e-12, `node ${i} acts with all its ice, although triangles are left out: ${size[i]}, ${whole[i]} m²`);
+    } else if (!wet[i]) { coast++; assert.ok(Math.hypot(...e(i)) > 1e-7, `node ${i} at the coast deforms: ${e(i)}`); }
   }
   assert.ok(coast > 40, `${coast} cells at the coast`);
+  // with the strip along the coast, the cells cover all triangles that have a node with ice
+  const domain = tri.reduce((A, i, q) => (tri.subarray(q - q % 3, q - q % 3 + 3).some(j => j >= no) ? A + s.mesh.share[q] : A), 0);
+  assert.ok(Math.abs(whole.reduce((A, v) => A + v, 0) / domain - 1) < 1e-12, 'the cells cover the domain');
 });
 
 test('force: for any motion, its power is that of the stress in the cells', () => {
   const s = nodes(20e3), { x, y, no, mesh } = s, n = x.length, rand = random(5), F = f => Float64Array.from({ length: n }, (_, i) => (i < no ? 0 : f()));
+  const still = [F(() => 0), F(() => 0), new Float64Array(4 * n)];   // nothing for the damping
   for (const water of [new Uint8Array(n), openWater(s)]) {
     const h = F(() => 2 + rand()), u = F(rand), v = F(rand), S = [0, 1, 2].map(() => F(() => 1e4 * rand()));
     const op = cellOperator(x, y, mesh, no, water, h), { size } = cellWeights(mesh, no, water), e = [0, 1, 2].map(() => F(() => NaN)), f = [0, 1].map(() => F(() => NaN));
     cellStrainRate(op, u, v, ...e);
-    cellForce(op, ...S, ...f);
+    cellForce(op, ...S, ...still, ...f);
     let force = 0, stress = 0, all = 0;
     for (let i = no; i < n; i++) {
       const p = u[i] * f[0][i] + v[i] * f[1][i];
@@ -134,7 +137,8 @@ test('force: for any motion, its power is that of the stress in the cells', () =
 
 test('uniform stress in compact ice gives no force, not even next to a coast', () => {
   const { x, y, no, type, mesh } = nodes(20e3), n = x.length, F = v => new Float64Array(n).fill(v), f = [F(0), F(0)];
-  cellForce(cellOperator(x, y, mesh, no, Uint8Array.from(x, (_, i) => i < no && type[i] === OPEN), F(2)), F(-3e4), F(-1e4), F(5e3), ...f);
+  cellForce(cellOperator(x, y, mesh, no, Uint8Array.from(x, (_, i) => i < no && type[i] === OPEN), F(2)),
+    F(-3e4), F(-1e4), F(5e3), F(0), F(0), new Float64Array(4 * n), ...f);
   const force = i => Math.hypot(f[0][i], f[1][i]) / (2 * 3e4 * 20e3);   // relative to the load on one cell
   let coast = 0;
   for (let i = no; i < n; i++) {
@@ -144,6 +148,74 @@ test('uniform stress in compact ice gives no force, not even next to a coast', (
     if (near.some(j => j < no)) coast++;
   }
   assert.ok(coast > 40, `${coast} cells at the coast`);
+});
+
+// Force of the damping alone, N, for the displacements dx, dy of the nodes, m (0 on the outline)
+function damping(op, dx, dy) {
+  const n = dx.length, F = () => new Float64Array(n), sum = new Float64Array(4 * n), fx = F(), fy = F();
+  cellStrainRate(op, dx, dy, F(), F(), F(), sum);
+  cellForce(op, F(), F(), F(), dx, dy, sum, fx, fy);
+  return [fx, fy];
+}
+
+test('damping: a stress α E (∇D_t − ∇D_i) in each triangle; it takes up energy and never gives any', () => {
+  const s = nodes(20e3), { x, y, no, mesh, mesh: { tri } } = s, n = x.length, rand = random(7), F = f => Float64Array.from({ length: n }, f);
+  // gradient ∂a/∂x, ∂a/∂y, ∂b/∂x, ∂b/∂y in the triangle with the corners tri[q] to tri[q + 2]
+  const gradient = ([a, b], q) => {
+    const [i, j, k] = tri.subarray(q, q + 3), A = (x[j] - x[i]) * (y[k] - y[i]) - (x[k] - x[i]) * (y[j] - y[i]);
+    return [a, b].flatMap(f => [((f[j] - f[i]) * (y[k] - y[i]) - (f[k] - f[i]) * (y[j] - y[i])) / A, ((x[j] - x[i]) * (f[k] - f[i]) - (x[k] - x[i]) * (f[j] - f[i])) / A]);
+  };
+  // the same, in triangle and cell, less the mean over the cell
+  const other = (motion, weight) => {
+    const g = Array.from({ length: tri.length / 3 }, (_, t) => gradient(motion, 3 * t)), mean = Array.from({ length: n }, () => [0, 0, 0, 0]);
+    tri.forEach((i, q) => g[Math.floor(q / 3)].forEach((v, k) => { mean[i][k] += weight[q] * v; }));
+    return q => g[Math.floor(q / 3)].map((v, k) => v - mean[tri[q]][k]);
+  };
+  for (const water of [new Uint8Array(n), openWater(s)]) {
+    const h = F(() => 2 + rand()), stiff = F(() => 10 ** (6 + 2 * rand()));   // thickness 1–3 m, α E from 10⁴ to 10⁸ Pa
+    const D = [0, 1].map(() => F((_, i) => (i < no ? 0 : rand()))), W = [F(rand), F(rand)];   // displacement, and any other motion, also of the outline
+    const { weight, size } = cellWeights(mesh, no, water), f = damping(cellOperator(x, y, mesh, no, water, h, stiff), ...D);
+    const d = other(D, weight), w = other(W, weight);
+    let force = 0, stress = 0, all = 0, energy = 0;
+    for (let i = 0; i < n; i++) { const p = W[0][i] * f[0][i] + W[1][i] * f[1][i]; force += p; all += Math.abs(p); }
+    tri.forEach((i, q) => {
+      assert.ok(weight[q] >= 0, `node ${i}: weight ${weight[q]}; with a negative one the damping would push`);
+      if (weight[q] === 0) return;
+      const V = stiff[i] * size[i] * h[i] * weight[q], a = d(q), b = w(q);
+      stress += V * a.reduce((p, v, k) => p + v * b[k], 0); energy += V * a.reduce((p, v) => p + v * v, 0);
+    });
+    assert.ok(Math.abs(force + stress) < 1e-11 * all, `${force} J of the force, ${stress} J of the stress, for any motion`);
+    const own = D[0].reduce((p, v, i) => p + v * f[0][i] + D[1][i] * f[1][i], 0);
+    assert.ok(energy > 0 && Math.abs(own / energy + 1) < 1e-11, `${own} J against its own displacement, ${energy} J expected`);
+    // the ice pushes only against itself and the coast
+    const total = [f[0], f[1], F((_, i) => x[i] * f[1][i] - y[i] * f[0][i])].map(a => Math.abs(a.reduce((p, v) => p + v, 0)) / a.reduce((p, v) => p + Math.abs(v), 0));
+    assert.ok(total.every(r => r < 1e-11), `forces along x and y, and torques, that are left: ${total}`);
+  }
+});
+
+test('damping: no force where the ice deforms evenly; a node that is out of place is pulled back', () => {
+  const s = nodes(20e3), { x, y, no, mesh } = s, n = x.length, F = f => Float64Array.from({ length: n }, f), one = F(() => 1), water = openWater(s);
+  const size = ([a, b], some = () => true) => Math.max(...a.map((v, i) => (some(i) ? Math.hypot(v, b[i]) : 0))), op = cellOperator(x, y, mesh, no, water, one, F(() => 1e8));
+  const near = i => [...mesh.nb.list.subarray(mesh.nb.start[i], mesh.nb.start[i + 1])], inner = i => i >= no && near(i).every(j => j >= no && near(j).every(k => k >= no));
+  const D = f => F((_, i) => (i < no ? 0 : f(x[i], y[i])));   // the outline is at rest, so the cells next to it deform
+  const even = damping(op, D((X, Y) => 0.1 + 3e-6 * X - 9e-6 * Y), D((X, Y) => -0.2 + 2e-6 * X - 1e-5 * Y));
+  // one node out of place by 0.2 m, about as much as neighbours move relative to each other above
+  const i0 = x.findIndex((X, i) => i >= no && Math.hypot(X - 0.3 * L, y[i] - 0.2 * L) < 20e3), bump = [F((_, i) => (i === i0 ? 0.2 : 0)), F(() => 0)];
+  const f = damping(op, ...bump);
+  assert.ok(size(even, inner) < 1e-9 * size(f), `${size(even, inner)} N in even deformation, ${size(f)} N with one node out of place`);
+  assert.ok(f[0][i0] < 0 && Math.abs(f[1][i0]) < 0.5 * -f[0][i0], `it pulls the node back: ${f[0][i0]}, ${f[1][i0]} N`);
+  // without a stiffness there is none
+  assert.equal(size(damping(cellOperator(x, y, mesh, no, water, one), ...bump)), 0);
+});
+
+test('arrays for the loops: zeros, each on its own, and none at the same place of a memory page', () => {
+  for (const n of [1, 1000, 2048, 35266]) {
+    const list = arrays(11, n);
+    list.forEach((a, k) => { assert.ok(a.length === n && a.every(v => v === 0)); a.fill(k); });
+    list.forEach((a, k) => assert.ok(a.every(v => v === k), `array ${k} of ${n} numbers keeps its values`));
+    const at = list.map(a => a.byteOffset % 16384).sort((a, b) => a - b);   // a page: 16 kB
+    at.forEach((b, k) => assert.ok(k === 0 || b - at[k - 1] >= 1024, `${n} numbers: places ${at}`));
+  }
 });
 
 test('sizes of a cell: mean distance to its neighbours, smallest altitude of its triangles', () => {

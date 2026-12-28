@@ -4,7 +4,7 @@
 // Messages in (from main.js):
 //   { type: 'init', mesh, ice, scheme, rheologyId, params }   build a new model;
 //                      scheme: 'elements' (model/model.js) or 'nodes' (model/nodal.js)
-//   { type: 'settings', forcing, params, dt, stepsPerFrame, maxPile, remeshOn, remesh, threads }
+//   { type: 'settings', forcing, params, dt, stepsPerFrame, maxPile, damping, remeshOn, remesh, threads }
 //                                                      update, also while running
 //   { type: 'run' } / { type: 'stop' }
 //   { type: 'drawn' }   main has drawn the last snapshot; send the next when ready

@@ -1,4 +1,4 @@
-// Stress and damage on the nodes: the nodal scheme (src/model/nodal.js) with BBM.
+// Stress, damage and damping on the nodes: the nodal scheme (src/model/nodal.js) with BBM.
 // Run with: node --test tests/
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -10,6 +10,8 @@ import { generateMesh } from '../src/mesh/generate.js';
 import { initialIce } from '../src/model/init.js';
 import { createModel } from '../src/model/model.js';
 import { createNodalModel } from '../src/model/nodal.js';
+import { cellOperator, cellStrainRate, cellForce } from '../src/numerics/cells.js';
+import { PHYSICS } from '../src/physics/momentum.js';
 import { byId, paramValues } from '../src/rheology/index.js';
 
 const bbm = byId('bbm'), p = paramValues(bbm), h = 20e3, L = 20 * h, dt = 900;
@@ -70,31 +72,77 @@ test('ice that does not break stays in a closed box, with the same stress as in 
   const mesh = box('closed'), strong = { ...p, cref: 1e15 }, f = wind(10, 0);
   const [e, n] = [createModel, createNodalModel].map(create => {
     const m = model(create, mesh, { params: strong }), { x, y } = m.state, x0 = x.slice(), y0 = y.slice();
-    for (let k = 0; k < 96; k++) m.step(dt, f, strong);
-    const s = m.state, moved = Math.max(...Array.from(x0, (_, i) => Math.hypot(s.x[i] - x0[i], s.y[i] - y0[i])));
-    // stress along the wind, in five strips from the lower to the upper coast
-    const strips = Array.from({ length: 5 }, () => []);
-    s.c.forEach((c, i) => {
-      if (!(c > 0)) return;
-      const at = s.c.length === s.x.length ? s.y[i] : (s.y[s.tri[3 * i]] + s.y[s.tri[3 * i + 1]] + s.y[s.tri[3 * i + 2]]) / 3;
-      strips[Math.min(4, Math.floor(5 * at / L))].push(s.rstate.syy[i]);
-    });
-    return { moved, stress: strips.map(mean) };
+    // stress along the wind, in five strips from the lower to the upper coast. It swings slowly
+    // in both schemes: mean over the second half of the day
+    const s = m.state, strips = Array.from({ length: 5 }, () => []);
+    for (let k = 0; k < 96; k++) {
+      m.step(dt, f, strong);
+      if (k >= 48) s.c.forEach((c, i) => {
+        if (!(c > 0)) return;
+        const at = s.c.length === s.x.length ? s.y[i] : (s.y[s.tri[3 * i]] + s.y[s.tri[3 * i + 1]] + s.y[s.tri[3 * i + 2]]) / 3;
+        strips[Math.min(4, Math.floor(5 * at / L))].push(s.rstate.syy[i]);
+      });
+    }
+    return { moved: Math.max(...Array.from(x0, (_, i) => Math.hypot(s.x[i] - x0[i], s.y[i] - y0[i]))), stress: strips.map(mean) };
   });
   t.diagnostic(`moved by up to ${n.moved.toFixed(1)} m (elements ${e.moved.toFixed(1)} m); stress ${[n, e].map(q => q.stress.map(v => (v / 1e3).toFixed(1)).join(' ')).join(' kPa; elements ')} kPa`);
   assert.ok(n.moved < 25, `moved by ${n.moved} m; free drift: 17 km`);
   n.stress.forEach((v, k) => assert.ok(Math.abs(v - e.stress[k]) < 0.05 * e.stress[4] * -1, `strip ${k}: ${v} Pa, ${e.stress[k]} Pa with elements`));
 });
 
-// If the open water along the coast passed no force on (numerics/cells.js), this ice would give
-// way: 1.5 % of its area would ridge
-test('ice that can break holds in a closed box against a wind of 7 m/s', t => {
-  const m = model(createNodalModel, box('closed')), s0 = m.stats();
-  for (let k = 0; k < 96; k++) m.step(dt, wind(7, 0), p);
-  const s = check(m, s0), broken = m.state.rstate.d.filter(d => d > 0.5).length;
-  t.diagnostic(`${(100 * s.ridged / s0.area).toFixed(3)} % of the ice ridged, mean speed ${(1e3 * s.vmean).toFixed(2)} mm/s, ${broken} cells with damage above 0.5`);
-  assert.ok(broken > 20, 'it does break where the wind pulls it off the coast');
-  assert.ok(s.ridged < 1e-3 * s0.area && s.vmean < 2e-3, `${s.ridged / s0.area} ridged, ${s.vmean} m/s`);
+// Without damping, 3 % of the area of this ice would ridge. It would also give way if the
+// open water along the coast passed no force on (numerics/cells.js)
+test('ice that can break holds in a closed box against a wind of 10 m/s, as in the element scheme', t => {
+  const [e, n] = [createModel, createNodalModel].map(create => {
+    const m = model(create, box('closed')), s0 = m.stats();
+    for (let k = 0; k < 96; k++) m.step(dt, wind(10, 0), p);
+    const s = create === createModel ? m.stats() : check(m, s0), { d } = m.state.rstate;
+    return { lost: 1 - s.area / s0.area, speed: s.vmean, broken: d.filter(q => q > 0.5).length / d.length };
+  });
+  t.diagnostic(`nodes / elements: ${(100 * n.lost).toFixed(3)} / ${(100 * e.lost).toFixed(3)} % of the ice ridged, mean speed ${(1e3 * n.speed).toFixed(2)} / ${(1e3 * e.speed).toFixed(2)} mm/s, `
+    + `damage above 0.5 in ${(100 * n.broken).toFixed(0)} / ${(100 * e.broken).toFixed(0)} % of the cells`);
+  assert.ok(n.broken > 0.2, 'it does break where the wind pulls it off the coast');
+  assert.ok(n.lost < 1e-3 && e.lost < 1e-3 && n.speed < 1e-3, `${n.lost} ridged, ${e.lost} with elements, ${n.speed} m/s`);
+});
+
+test('damping: against the displacement since the start of the step, with the stiffness of the ice', () => {
+  // ice with a stiffness but no stress, and steps so short that only the damping acts on it
+  const E = 1e13, N = 8, tau = 0.05, mesh = box('closed'), calm = { ...wind(0, 0), Cw: 0 };
+  const soft = { createState: () => ({}), substeps: () => N, stress() {}, stiffness: (ctx, out) => { out.fill(E); } };
+  const run = (rheology, opts, later = {}) => {
+    const m = createNodalModel(mesh, full(mesh, 0.9, x => 1 + x / L), mesh.inside, rheology, { h, ...opts }), s = m.state;
+    let q = 1;
+    const rand = () => { q = (q * 16807) % 2147483647; return 0.2 * q / 2147483647 - 0.1; };   // −0.1..0.1 m/s
+    for (let i = m.outline.no; i < s.x.length; i++) { s.us[i] = rand(); s.vs[i] = rand(); }
+    m.setOptions(later);
+    return m;
+  };
+  // the same by hand, with the displacement in metres
+  const byHand = (m, damping) => {
+    const { x, y, a, V, us, vs, mesh: cells, h: thick } = m.state, n = x.length, F = () => new Float64Array(n), { no } = m.outline;
+    const op = cellOperator(x, y, cells, no, new Uint8Array(n), thick, F().fill(damping * E)), U = [us.slice(), vs.slice()], D = [F(), F()], f = [F(), F()];
+    for (let k = 0; k < N; k++) {
+      const sum = new Float64Array(4 * n);
+      cellStrainRate(op, ...D, F(), F(), F(), sum);
+      cellForce(op, F(), F(), F(), ...D, sum, ...f);
+      for (let i = no; i < n; i++) for (const c of [0, 1]) {
+        U[c][i] += tau * f[c][i] / (PHYSICS.rhoIce * V[i] / a[i] * cells.area[i]);
+        D[c][i] += tau * U[c][i];
+      }
+    }
+    return U;
+  };
+  const far = ([a, b], [c, d]) => Math.max(...a.map((v, i) => Math.hypot(v - c[i], b[i] - d[i])));
+  for (const [name, rheology, opts, later, damping] of [['default', soft, {}, {}, 0.3], ['chosen', soft, { damping: 0.1 }, {}, 0.1],
+    ['changed', soft, {}, { damping: 0.5 }, 0.5], ['none', soft, {}, { damping: 0 }, 0], ['rheology without stiffness', { ...soft, stiffness: undefined }, {}, {}, 0]]) {
+    const m = run(rheology, opts, later), start = [m.state.us.slice(), m.state.vs.slice()], want = byHand(m, damping);
+    for (let k = 0; k < 2; k++) {                          // the second step starts from zero displacement again
+      const next = k ? byHand(m, damping) : want;
+      m.step(N * tau, calm, {});
+      assert.ok(far([m.state.us, m.state.vs], next) < 1e-4, `${name}, step ${k}: off by ${far([m.state.us, m.state.vs], next)} m/s`);
+    }
+    assert.ok(damping > 0 ? far(want, start) > 0.05 : far(want, start) === 0, `${name}: the velocity changes by up to ${far(want, start)} m/s`);
+  }
 });
 
 test('ice that leaves through the open boundary takes its stress and damage along', () => {
@@ -196,7 +244,21 @@ test('automatic number of sub-steps: as in the element scheme, and more where li
   assert.ok(mixed > 1.5 * n, `${mixed} sub-steps with light ice next to thick ice, ${n} without`);
 });
 
-test('BBM on the Arctic: damage, drift and ridging as in the element scheme', t => {
+// Median deformation rate of the triangles in the ice, away from the coast, per day. Motion that
+// zigzags from node to node shows here, not in the strain rate of the cells
+function deformation({ x, y, u, v, a, c, tri, fixed }) {
+  const all = [];
+  for (let q = 0; q < tri.length; q += 3) {
+    const [i, j, k] = tri.subarray(q, q + 3), on = [i, j, k];
+    if (a ? !on.every(n => a[n] > 0) : !(c[q / 3] > 0) || on.some(n => fixed[n])) continue;
+    const A = (x[j] - x[i]) * (y[k] - y[i]) - (x[k] - x[i]) * (y[j] - y[i]);
+    const dx = f => ((f[j] - f[i]) * (y[k] - y[i]) - (f[k] - f[i]) * (y[j] - y[i])) / A, dy = f => ((x[j] - x[i]) * (f[k] - f[i]) - (x[k] - x[i]) * (f[j] - f[i])) / A;
+    all.push(86400 * Math.hypot(dx(u) + dy(v), dx(u) - dy(v), dy(u) + dx(v)));
+  }
+  return all.sort((p, q) => p - q)[all.length >> 1];
+}
+
+test('BBM on the Arctic: damage, drift, deformation and ridging as in the element scheme', t => {
   const J = f => JSON.parse(readFileSync(new URL(`../data/${f}`, import.meta.url)));
   const mesh = generateMesh(buildDomain(makeGrid(J('sic_19980315.json'))), { h: 50e3 });
   const ice = initialIce(mesh, makeGrid(J('sic_20261101.json')), makeThickness(J('sit_20261101.json')));
@@ -204,10 +266,13 @@ test('BBM on the Arctic: damage, drift and ridging as in the element scheme', t 
     const m = create(mesh, ice, mesh.inside, bbm, { h: 50e3, params: p }), s0 = m.stats();
     for (let k = 0; k < 96; k++) m.step(dt, wind(10, 180), p);
     const { c, rstate } = m.state, s = create === createModel ? m.stats() : check(m, s0);
-    return { lost: 1 - s.area / s0.area, speed: s.vmean, damage: mean([...rstate.d].filter((_, i) => c[i] > 0.5)), hmax: s.hmax, substeps: s.substeps };
+    return { lost: 1 - s.area / s0.area, speed: s.vmean, damage: mean([...rstate.d].filter((_, i) => c[i] > 0.5)), hmax: s.hmax, substeps: s.substeps, median: deformation(m.state) };
   });
   t.diagnostic(`nodes / elements: ice area lost ${(100 * n.lost).toFixed(2)} / ${(100 * e.lost).toFixed(2)} %, mean speed ${(100 * n.speed).toFixed(1)} / ${(100 * e.speed).toFixed(1)} cm/s, `
-    + `mean damage ${n.damage.toFixed(3)} / ${e.damage.toFixed(3)}, thickest ice ${n.hmax.toFixed(1)} / ${e.hmax.toFixed(1)} m`);
+    + `mean damage ${n.damage.toFixed(3)} / ${e.damage.toFixed(3)}, thickest ice ${n.hmax.toFixed(1)} / ${e.hmax.toFixed(1)} m, `
+    + `median deformation ${n.median.toFixed(4)} / ${e.median.toFixed(4)} per day`);
   assert.equal(n.substeps, 200);
-  for (const [k, most] of [['lost', 0.15], ['speed', 0.1], ['damage', 0.1], ['hmax', 0.2]]) assert.ok(Math.abs(n[k] / e[k] - 1) < most, `${k}: ${n[k]}, ${e[k]} with elements`);
+  // less ice ridges: opening and closing within one cell cancel, and a cell is twice as large as a triangle
+  for (const [k, most] of [['lost', 0.3], ['speed', 0.1], ['damage', 0.1], ['hmax', 0.2]]) assert.ok(Math.abs(n[k] / e[k] - 1) < most, `${k}: ${n[k]}, ${e[k]} with elements`);
+  assert.ok(n.median < 3 * e.median, `median deformation ${n.median}, ${e.median} per day with elements; without damping seven times as much`);
 });

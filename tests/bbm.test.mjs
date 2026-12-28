@@ -74,6 +74,17 @@ test('BBM: no stress in open water; stiffness falls with concentration as e^(−
   close(part / full, Math.exp(-p.C * 0.1), 1e-9);
 });
 
+test('BBM: the stiffness that the nodal scheme takes for its damping is the one in the stress', () => {
+  const pp = { ...p, lambda0: 1e30 };                // elastic only
+  for (const [c, d0] of [[1, 0], [0.95, 0.4], [0.9, 0.9], [0, 0]]) {
+    const F = v => Float64Array.of(v), state = bbm.createState(1, pp), out = F(NaN), ctx = { ne: 1, p: pp, state, work: {}, c: F(c), h: F(c) };
+    state.d[0] = d0;
+    bbm.prepare(ctx); bbm.stiffness(ctx, out);
+    const dt = 1, exx = 1e-9, [sxx] = one({ exx, c, h: c, d0, dt, pp });
+    close(out[0], sxx * (1 - p.nu ** 2) / (dt * exx), 1e-9);
+  }
+});
+
 test('BBM damage at once (slowDamage = 0): stress outside the envelope returns onto it', () => {
   const res = 6.5e3, c = cohesion(res);
   for (const s of [[2e4, -1e4, 5e3], [-3e4, 1e4, 2e4], [1e4, 1e4, 0], [-5e4, -5e4, 6e4]]) {

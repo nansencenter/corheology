@@ -49,7 +49,6 @@
       <label for="rheology">Rheology</label>
       <select id="rheology"></select>
       <p class="hint" id="rheology-about"></p>
-      <p class="hint" data-scheme="nodes" hidden>With ice on the nodes (Numerics tab), BBM is not finished: nothing resists motion that zigzags from node to node yet, so the ice breaks too easily.</p>
       <div id="rheology-params"></div>
     </section>
     <section class="tab" id="tab-numerics" hidden>
@@ -68,6 +67,11 @@
       <label for="max-pile">Free drift: largest slab thickness from pile-up, m</label>
       <input id="max-pile" type="number" value="20" min="2" max="100" step="1">
       <p class="hint">Without internal stress nothing stops ice squeezing into the coast. A node stops when moving it would make the slab thickness (effective thickness / concentration) in a triangle or cell larger than this.</p>
+      <div data-scheme="nodes" hidden>
+        <label for="damping">BBM: damping of zigzag motion (0: none)</label>
+        <input id="damping" type="number" value="0.3" min="0" max="1" step="0.05">
+        <p class="hint">Where nodes zigzag, the triangles between them deform but the cells hardly do, so BBM does not resist. The damping does: it pulls such nodes back, with this fraction of the ice's elastic stiffness. With too little of it, ice breaks in speckles, and too easily; more of it makes fractures wider.</p>
+      </div>
       <h2>Parallel threads</h2>
       <label for="threads">Threads for the sub-steps</label>
       <input id="threads" type="number" value="2" min="1" max="16" step="1">

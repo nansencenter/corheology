@@ -141,6 +141,11 @@ export default {
     }
   },
 
+  // E at the start of the step, for the damping of the nodal scheme (after prepare)
+  stiffness({ ne, p, state, work }, out) {
+    for (let e = 0; e < ne; e++) out[e] = p.Y * (1 - state.d[e]) * work.conc[e];
+  },
+
   stress(ctx) {
     const { ne, exx, eyy, exy, dt, res, size, p, state, work } = ctx;
     const { sxx, syy, sxy, d } = state;

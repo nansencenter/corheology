@@ -83,6 +83,25 @@ test('converging flow: concentration rises to 1, then the ice gets thicker', () 
   assert.ok(checkBudget(m, s0).ridged > 0);
 });
 
+test('strain rate for the map: the ice opens and closes as the divergence says', t => {
+  const k = 4 * Math.PI / L, U = 1e-3 / (k * dt);          // waves that open or close the ice by up to 0.2 % per step
+  const m = model((x, y) => [U * Math.sin(k * x), U * Math.sin(k * (x + y))], { c: 0.5, remeshOn: false }), before = m.state.c.slice();
+  m.step(dt);
+  const { x, y, c } = m.state, { div, shear } = m.fields();
+  let most = 0, worst = 0, off = 0, all = 0;
+  inner(m, 0.4 * L, i => {
+    const opened = 1 - c[i] / before[i], ux = U * k * Math.cos(k * x[i]), vx = U * k * Math.cos(k * (x[i] + y[i]));
+    most = Math.max(most, Math.abs(opened)); worst = Math.max(worst, Math.abs(opened - div[i] * dt));
+    const exact = Math.hypot(ux - vx, vx);                 // here ∂v/∂y = ∂v/∂x and ∂u/∂y = 0
+    off += (shear[i] - exact) ** 2; all += exact ** 2;
+  });
+  const error = Math.sqrt(off / all);
+  t.diagnostic(`opens by up to ${(100 * most).toFixed(2)} %, off by ${(100 * worst).toFixed(4)} %; shear off by ${(100 * error).toFixed(1)} %`);
+  assert.ok(most > 1.5e-3 && worst < 2e-3 * most, `the ice opens by up to ${most}, off by ${worst}`);
+  assert.ok(error < 0.1, `shear off by ${error}`);
+  for (const f of [div, shear]) assert.ok(f.length === x.length && f.slice(0, m.outline.no).every(v => v === 0), 'none on the outline');
+});
+
 // Where nodes slide past each other their cells change, but the ice does not: cells
 // exchange ice (mesh/exchange.js). Without that, 1.15 % of the ice would ridge here, and
 // the strength factor would be 0.78. A little remains: the velocity is linear in each

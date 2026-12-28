@@ -14,6 +14,8 @@
 //   h       effective thickness V / A, m, as everywhere in the model
 //   V / a   slab thickness, m; ρ V / a is the node's mass per unit area
 //   u, v    velocity, m/s
+// The strain rate of the cells (numerics/cells.js) is not stored, and free drift does
+// not need it: it is computed for the map only.
 //
 // The domain is fixed (mesh/outline.js). Outline nodes, on the coast and on the
 // open boundary, never move and never hold ice; they are numbered first. Their
@@ -35,6 +37,8 @@
 //      leaves the domain; elsewhere it ridges: a = A with the same volume, so the
 //      ice gets thicker (`ridged` counts the area that is lost in this way)
 
+import { geometry } from '../numerics/fem.js';
+import { cellStrainRate } from '../numerics/cells.js';
 import { coriolis, fillOpenWater, solveVelocity, PHYSICS } from '../physics/momentum.js';
 import { CLOSED, OPEN } from '../mesh/generate.js';
 import { createOutline } from '../mesh/outline.js';
@@ -214,10 +218,24 @@ export function createNodalModel(mesh, ice, inside, rheology, opts = {}) {
   function setRheology(r) { requireFreeDrift(r); }
   function setPool() {}                               // one thread is enough without sub-steps
 
-  // For display: the polygons of the cells (see cellPolygons); c and h are per node
+  // Strain rate { exx, eyy, exy } of the cells, 1/s, from the motion in the last step
+  function strainRate() {
+    const { x, y, u, v, mesh } = s, n = x.length, ne = mesh.tri.length / 3, F = k => new Float64Array(k);
+    const g = { area: F(ne), nx: F(3 * ne), ny: F(3 * ne) }, e = { exx: F(n), eyy: F(n), exy: F(n) };
+    geometry(x, y, mesh.tri, g);
+    cellStrainRate(u, v, mesh, g, no, { exx: F(ne), eyy: F(ne), exy: F(ne) }, e.exx, e.eyy, e.exy);
+    return e;
+  }
+
+  // For display: the polygons of the cells (see cellPolygons), and per node, like c
+  // and h, the divergence `div` and the maximum shear strain rate `shear` (see model.js)
   function fields() {
-    const { start, px, py, side } = cellPolygons(s.x, s.y, s.mesh, outline);
-    return { cellStart: start, cellX: px, cellY: py, cellSide: side };
+    const { start, px, py, side } = cellPolygons(s.x, s.y, s.mesh, outline), { exx, eyy, exy } = strainRate();
+    return {
+      cellStart: start, cellX: px, cellY: py, cellSide: side,
+      div: Float32Array.from(exx, (xx, i) => xx + eyy[i]),
+      shear: Float32Array.from(exx, (xx, i) => Math.sqrt((xx - eyy[i]) ** 2 + 4 * exy[i] ** 2)),
+    };
   }
 
   function stats() {

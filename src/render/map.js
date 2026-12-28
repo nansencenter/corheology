@@ -439,7 +439,7 @@ export const FIELDS = {
     value: (m, e) => m.c[e] },
   speed: { label: 'Drift speed, m/s', min: 0, max: 0.3, ticks: [0, 0.1, 0.2, 0.3], cmap: HOT,
     value: (m, e) => nodeMean(m, e, i => Math.hypot(m.u[i], m.v[i])) },
-  // strain rates and stress, per element (model.fields()); ε̇12 = ½(∂u/∂y + ∂v/∂x)
+  // strain rates and stress, per element or cell (model.fields()); ε̇12 = ½(∂u/∂y + ∂v/∂x)
   divergence: { label: 'Divergence rate, 1/day', min: -0.1, max: 0.1, ticks: [-0.1, 0, 0.1], cmap: DIV,
     value: (m, e) => (m.div ? m.div[e] * 86400 : 0) },
   shear: { label: 'Shear strain rate, 1/day', min: 0, max: 0.2, ticks: [0, 0.1, 0.2], cmap: HOT,

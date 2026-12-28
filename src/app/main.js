@@ -67,9 +67,9 @@ $('rheology').addEventListener('change', e => {
 });
 
 // --- scheme (Numerics tab): ice on triangles, or on nodes (model/nodal.js) ---
-// The nodal scheme has no internal stress yet: free drift only, and no strain
-// rate, stress or damage to show. The choices it replaces come back afterwards.
-const NODAL_FIELDS = ['effective', 'concentration', 'speed', 'none'];
+// The nodal scheme has no internal stress yet: free drift only, and no stress or
+// damage to show. The choices it replaces come back afterwards.
+const NODAL_FIELDS = ['effective', 'concentration', 'speed', 'divergence', 'shear', 'none'];
 const replaced = {};
 function showScheme() {
   const nodal = $('scheme').value === 'nodes';

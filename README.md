@@ -105,7 +105,9 @@ on a static host.
   past each other, their cells change shape although the ice neither opens nor
   closes; neighbouring cells then exchange ice, so that compact ice stays
   compact. This smooths concentration and thickness a little: over 0.8 cell
-  widths after 500% shear, against 0.6 in the element scheme.
+  widths after 500% shear, against 0.6 in the element scheme. The strain rate
+  of a node is the mean over its cell, that is, over the triangles around it;
+  so far it is only shown on the map (divergence and shear).
 - **Threads.** The sub-steps (strain rate, stress, forces, velocities) can
   be shared between threads, each taking a compact patch of the mesh; set the
   number in the Numerics tab (default 2). At 10 km, BBM runs 1.85× faster on
@@ -137,7 +139,8 @@ src/
               fixed outline (outline.js), Voronoi cells (voronoi.js), exchange
               of ice between them (exchange.js), adding and removing nodes
               (renode.js)
-  numerics/   discretisation on triangles, time stepping
+  numerics/   discretisation on triangles (fem.js), time stepping; for the
+              nodal scheme: strain rate on the nodes (cells.js)
   physics/    momentum equation, wind, water drag, Coriolis
   rheology/   one file per rheology, plus a registry (index.js)
               and a commented template (_template.js)

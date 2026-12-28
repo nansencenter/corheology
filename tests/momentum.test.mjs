@@ -40,6 +40,27 @@ test('Coriolis turns the drift further to the right; the angle adds up with θw'
   assert.ok(b > a + 10, `with θw: ${b}° vs ${a}°`);
 });
 
+test('drag of the new velocity: no overshoot from rest, same steady state', () => {
+  const F = v => Float64Array.of(v), f = { ...wind, windSpeed: 30, turn: 20 }, cor = 1.4e-4;
+  const node = (thick, newDrag) => ({ u: F(0), v: F(0), mass: F(PHYSICS.rhoIce * thick), rarea: F(1e-6),
+    fx: F(0), fy: F(0), cor: F(cor), fixed: Uint8Array.of(0), newDrag });
+  const speed = s => Math.hypot(s.u[0], s.v[0]);
+  for (const thick of [0.05, 1, 20]) {
+    const old = node(thick, false), s = node(thick, true), fine = node(thick, true);
+    for (let k = 0; k < 3000; k++) solveVelocity(old, f, 600);
+    const steady = speed(old);
+    solveVelocity(s, f, 7200);
+    for (let k = 0; k < 7200; k++) solveVelocity(fine, f, 1);
+    assert.ok(speed(s) < steady * (1 + 1e-9), `${thick} m, one step of 2 h: ${speed(s)} m/s, steady ${steady} m/s`);
+    assert.ok(Math.abs(speed(s) - speed(fine)) < 0.35 * speed(fine), `${thick} m: ${speed(s)} m/s, ${speed(fine)} with steps of 1 s`);
+    for (let k = 0; k < 3000; k++) solveVelocity(s, f, 600);
+    assert.ok(Math.hypot(s.u[0] - old.u[0], s.v[0] - old.v[0]) < 1e-9 * steady, `${thick} m: same steady state`);
+  }
+  const still = node(1, true);
+  solveVelocity(still, { ...f, windSpeed: 0 }, 900);
+  assert.equal(speed(still), 0, 'no wind: stays at rest');
+});
+
 test('slab form: the internal force acts per unit lumped area; mass has a floor; open water is skipped', () => {
   const F = a => Float64Array.from(a), dt = 10;
   const s = { u: F([0, 0, 0.3]), v: F([0, 0, 0]), mass: F([917, 1, 0]), rarea: F([1e-6, 1e-6, 1e-6]),

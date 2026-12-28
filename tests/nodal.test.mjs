@@ -134,6 +134,34 @@ test('drift from the coast to the open boundary: open water behind, the right am
   }
 });
 
+test('nodes at the same place keep their ice', () => {
+  const m = model(() => [0, 0], { c: 0.8, maxPile: 1e9, remeshOn: false }), s0 = m.stats(), n = m.state.x.length;
+  for (const i of [n - 1, n - 2, n - 9]) { m.state.x[i] = m.state.x[n - 5]; m.state.y[i] = m.state.y[n - 5]; }
+  m.step(dt);
+  checkBudget(m, s0);
+  const { x, a, V, c, h: H, mesh: { area } } = m.state;
+  for (let i = m.outline.no; i < x.length; i++) assert.ok(area[i] > 0 && [a, V, c, H].every(k => Number.isFinite(k[i])), `node ${i}: cell ${area[i]} m²`);
+});
+
+test('a storm with time steps of two hours, from rest: no node is faster than free drift, or runs into another', t => {
+  const f = { windSpeed: 30, windDir: 200, Ca: 2.125e-3, Cw: 6.1625e-3, turn: 20 };
+  const speed = Math.sqrt(PHYSICS.rhoAir * f.Ca / (PHYSICS.rhoWater * f.Cw)) * f.windSpeed;
+  const m = createNodalModel(meshes.open, { c: new Float64Array(meshes.open.tri.length / 3).fill(0.9), h: new Float64Array(meshes.open.tri.length / 3).fill(0.09) },
+    null, free, { h, maxPile: 2 }), s0 = m.stats();
+  let closest = Infinity;                                  // interior neighbours, × h
+  for (let k = 0; k < 120; k++) {
+    m.step(7200, f);                                       // up to 0.22 h
+    const { x, y, mesh: { nb } } = m.state;
+    for (let i = m.outline.no; i < x.length; i++) for (let q = nb.start[i]; q < nb.start[i + 1]; q++)
+      if (nb.list[q] > i) closest = Math.min(closest, Math.hypot(x[i] - x[nb.list[q]], y[i] - y[nb.list[q]]) / h);
+    assert.ok(m.stats().vmax < 1.001 * speed, `step ${k}: ${m.stats().vmax} m/s, free drift ${speed} m/s`);
+    assert.ok(m.state.mesh.area.every((A, i) => A > 0 || i < m.outline.no), `step ${k}: every node has a cell`);
+  }
+  t.diagnostic(`closest nodes: ${closest.toFixed(2)} h`);
+  assert.ok(closest > 0.1, `nodes only ${closest} h apart`);
+  assert.ok(checkBudget(m, s0).exported.area + m.stats().ridged > 0.5 * s0.area, 'the ice has moved');
+});
+
 test('ten days on the Arctic: fixed domain, good spacing, conserved ice, and maps like those of the element scheme', t => {
   const J = f => JSON.parse(readFileSync(new URL(`../data/${f}`, import.meta.url)));
   const h = 50e3, mesh = generateMesh(buildDomain(makeGrid(J('sic_19980315.json'))), { h });

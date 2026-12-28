@@ -27,7 +27,7 @@
 //   3. new triangulation and cell areas. Nothing stops ice squeezing into the
 //      coast in free drift, so nodes whose slab thickness would exceed `maxPile`
 //      go back to where they were, with their neighbours
-//   4. every `every` steps: renoding
+//   4. every `every` steps, or sooner if nodes move fast: renoding
 //   5. ice that no longer fits into its cell (a > A): next to the open boundary it
 //      leaves the domain; elsewhere it ridges: a = A with the same volume, so the
 //      ice gets thicker. A Voronoi cell also shrinks when its neighbours slide
@@ -43,7 +43,8 @@ import { REMESH_DEFAULTS } from '../mesh/remesh.js';
 
 const OPEN_WATER_PASSES = 50;                         // as in the element scheme (model.js)
 const MIN_CONC = 0.01;                                // less than this starts as open water (init.js)
-const PASSES = 4;                                     // at most so many changes of nodes per renoding
+const PASSES = 4;                                     // renoding: repeated at most so many times
+const FAR = 0.2;                                      // renoding: due when nodes may have moved this far, × h
 const NODE = ['x', 'y', 'u', 'v', 'a', 'V'];          // what is stored per node
 
 // mesh, ice: as for createModel (model.js); ice is per triangle of `mesh`.
@@ -63,12 +64,12 @@ export function createNodalModel(mesh, ice, inside, rheology, opts = {}) {
     ridged: 0,                                        // ice area lost to ridging, m²
     renoding: { passes: 0, inserted: 0, removed: 0 },
   };
-  s.mesh = triangulate(s.x, s.y, outline);
+  connect();
   fit();
   const res = Math.sqrt(outline.area / (mesh.tri.length / 3));   // as in the element scheme
   let maxPile = opts.maxPile ?? 20;                   // m
   let remeshOn = opts.remeshOn ?? true, remeshOpts = { ...REMESH_DEFAULTS, ...opts.remesh };
-  let quiet = 0;                                      // steps until the next renoding
+  let quiet = 0, path = 0;                            // steps until the next renoding, m moved since the last
   let work = null;                                    // arrays for the momentum equation
 
   function step(dt, forcing) {
@@ -76,14 +77,16 @@ export function createNodalModel(mesh, ice, inside, rheology, opts = {}) {
 
     // 2. move
     const left = new Uint8Array(s.x.length);          // nodes that leave through the open boundary
-    let ox = s.x.slice(), oy = s.y.slice(), leaving = false;
+    let ox = s.x.slice(), oy = s.y.slice(), leaving = false, fastest = 0;
     for (let i = no; i < left.length; i++) {
       if (meets(i, dt) === OPEN) {
         left[i] = 1; leaving = true;
         s.exported.area += s.a[i]; s.exported.volume += s.V[i];
       }
       s.x[i] += s.u[i] * dt; s.y[i] += s.v[i] * dt;
+      fastest = Math.max(fastest, Math.hypot(s.u[i], s.v[i]));
     }
+    path += fastest * dt;
     if (leaving) {
       const stay = arr => arr.filter((_, i) => !left[i]);
       for (const k of NODE) s[k] = stay(s[k]);
@@ -91,12 +94,12 @@ export function createNodalModel(mesh, ice, inside, rheology, opts = {}) {
     }
 
     // 3. new triangulation
-    s.mesh = triangulate(s.x, s.y, outline);
+    connect();
     limitPile(ox, oy);
 
     // 4. renoding
-    if (remeshOn && --quiet < 0) {
-      quiet = remeshOpts.every - 1;
+    if (remeshOn && (--quiet < 0 || path > FAR * h)) {
+      quiet = remeshOpts.every - 1; path = 0;
       for (let pass = 0; pass < PASSES; pass++) {
         const r = renode(s, s.mesh, outline, remeshOpts);
         if (!r) break;
@@ -126,10 +129,10 @@ export function createNodalModel(mesh, ice, inside, rheology, opts = {}) {
       for (let i = no; i < n; i++) if (mass[i] > 0) [u[i], v[i]] = opts.flow(x[i], y[i], s.time);
     } else {
       coriolis(x, y, cor);
-      solveVelocity({ u, v, mass, rarea: zero, fx: zero, fy: zero, cor, fixed }, forcing, dt);
+      // drag of the new velocity: nodes that the coast stops start from rest every step
+      solveVelocity({ u, v, mass, rarea: zero, fx: zero, fy: zero, cor, fixed, newDrag: true }, forcing, dt);
     }
-    // ice stops at the coast before its velocity spreads into the open water: thin
-    // ice that is held there starts from rest every step, and the solver overshoots
+    // ice stops at the coast before its velocity spreads into the open water
     for (let i = no; i < n; i++) if (mass[i] > 0) meets(i, dt);
     // nodes on the open boundary get a velocity too, although they do not move
     fillOpenWater(u, v, mass, fixed, s.mesh.nb, OPEN_WATER_PASSES, tmp);
@@ -140,6 +143,17 @@ export function createNodalModel(mesh, ice, inside, rheology, opts = {}) {
     const { x, y, u, v } = s, met = outline.meets(x[i], y[i], x[i] + u[i] * dt, y[i] + v[i] * dt);
     if (met === CLOSED) u[i] = v[i] = 0;
     return met;
+  }
+
+  // 3. new triangulation and cells. Of two nodes at the same place one gets no
+  // cell, and its ice would be lost: move it aside
+  function connect() {
+    for (let round = 0; round < 10; round++) {
+      s.mesh = triangulate(s.x, s.y, outline);
+      let alone = 0;
+      for (let i = no; i < s.x.length; i++) if (!(s.mesh.area[i] > 0)) s.x[i] += 0.01 * h * ++alone;
+      if (!alone) return;
+    }
   }
 
   // 3. put nodes back that would pile ice up beyond maxPile
@@ -157,7 +171,7 @@ export function createNodalModel(mesh, ice, inside, rheology, opts = {}) {
         for (let q = nb.start[i]; q < nb.start[i + 1]; q++) back(nb.list[q]);
       }
       if (!moved) return;
-      s.mesh = triangulate(x, y, outline);
+      connect();
     }
   }
 

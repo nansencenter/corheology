@@ -31,7 +31,8 @@ import { triangulate } from './voronoi.js';
 // A node with less ice than this (concentration) counts as open water here,
 // as in the initial ice (model/init.js).
 const WATER = 0.01;
-// Smallest distance of a new node from any other, × h
+// Smallest distance of a new node from any other, × h (minEdge if that is more:
+// it would be removed again)
 const CLEAR = 0.6;
 
 // s: nodes { x, y, u, v, a, V } (a ice area, V ice volume), m: their
@@ -56,7 +57,7 @@ export function renode(s, m, outline, opts = {}) {
 
   // choose where to change something; `busy` marks the interior nodes whose cells
   // change, so that no cell is changed twice: the rest waits for the next pass
-  const sites = [], busy = new Uint8Array(n), clear2 = (CLEAR * h) ** 2;
+  const sites = [], busy = new Uint8Array(n), clear2 = (Math.max(CLEAR, minEdge) * h) ** 2;
   const isBusy = k => busy[k] === 1, mark = k => { if (k >= no) busy[k] = 1; };
   for (const { i, j, short } of found) {
     const r = !short ? -1 : a[j] < a[i] ? j : i, around = short ? [r] : [i, j];

@@ -63,8 +63,12 @@ export function coriolis(x, y, out) {
 //   m (u' − u)/dt = τ_air + D R(θ_w)(U_w − u') − m f k × u' + F / A_n
 // i.e. [a  −b; b  a] [u'; v'] = [rx; ry] with a = m/dt + D cos θ_w,
 // b = m f + D sin θ_w (θ_w taken with the sign of f).
+//
+// s.newDrag: D from the new velocity u' instead of the old one, solved exactly
+// (dragSpeed). For long steps without sub-steps: there is no old drag on ice that
+// starts from rest, so in one long step thin ice would become far too fast.
 export function solveVelocity(s, f, dt) {
-  const { u, v, mass, rarea, fx, fy, cor, fixed } = s;
+  const { u, v, mass, rarea, fx, fy, cor, fixed, newDrag = false } = s;
   const [tax, tay] = windStress(f);
   const uwx = 0, uwy = 0;                      // ocean currents: zero for now
   const kw = PHYSICS.rhoWater * f.Cw, mMin = PHYSICS.rhoIce * MIN_SLAB;
@@ -74,7 +78,12 @@ export function solveVelocity(s, f, dt) {
     if (mass[i] === 0) continue;               // open water
     const m = Math.max(mass[i], mMin), sn = cor[i] < 0 ? -st : st;
     const du = uwx - u[i], dv = uwy - v[i];
-    const D = kw * Math.sqrt(du * du + dv * dv);
+    let D = kw * Math.sqrt(du * du + dv * dv);
+    if (newDrag) {
+      const px = tax + fx[i] * rarea[i] - m / dt * du + m * cor[i] * uwy;
+      const py = tay + fy[i] * rarea[i] - m / dt * dv - m * cor[i] * uwx;
+      D = kw * dragSpeed(Math.sqrt(px * px + py * py), m / dt, m * cor[i], kw * ct, kw * sn);
+    }
     const a = m / dt + D * ct, b = m * cor[i] + D * sn;
     const rx = m / dt * u[i] + tax + D * (uwx * ct - uwy * sn) + fx[i] * rarea[i];
     const ry = m / dt * v[i] + tay + D * (uwy * ct + uwx * sn) + fy[i] * rarea[i];
@@ -82,6 +91,24 @@ export function solveVelocity(s, f, dt) {
     u[i] = (a * rx + b * ry) / det;
     v[i] = (a * ry - b * rx) / det;
   }
+}
+
+// Speed w of the ice relative to the water at the end of a step: the equation
+// above, written for u' − U_w, gives
+//   w |(p + a w, q + b w)| = r
+// with r the size of all terms that do not depend on it, p = m/dt, q = m f,
+// a = ρ_w C_w cos θ_w and b = ρ_w C_w sin θ_w. The left side grows with w, so
+// Newton's method finds the only solution, coming from above.
+function dragSpeed(r, p, q, a, b) {
+  if (!(r > 0)) return 0;
+  let w = Math.min(r / Math.hypot(p, q), a || b ? Math.sqrt(r / Math.hypot(a, b)) : Infinity);
+  for (let k = 0; k < 20; k++) {
+    const A = p + a * w, B = q + b * w, S = A * A + B * B;
+    const d = (w * w * S - r * r) / (2 * w * (S + w * (a * A + b * B)));
+    w -= d;
+    if (!(d > 1e-12 * w)) break;
+  }
+  return w;
 }
 
 // Velocities of open-water nodes (mass 0, not fixed) from the ice around

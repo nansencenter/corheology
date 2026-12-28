@@ -24,9 +24,9 @@ function nodes(map, ice, keep = () => true) {
 const sum = arr => arr.reduce((s, v) => s + v, 0);
 
 // renode until nothing changes, with a check after every pass
-function renodeAll(s, check = () => {}) {
+function renodeAll(s, check = () => {}, opts = {}) {
   const count = { passes: 0, inserted: 0, removed: 0 };
-  for (let r; (r = renode(s, s.mesh, outline)); s = r) {
+  for (let r; (r = renode(s, s.mesh, outline, opts)); s = r) {
     assert.ok(++count.passes < 100, 'renoding ends');
     count.inserted += r.inserted; count.removed += r.removed;
     check(s, r);
@@ -101,6 +101,11 @@ test('where ice has receded, new nodes are open water and the ice stays where it
   assert.equal(far, 0, 'no ice further than one cell from the ice edge');
   assert.ok(Math.abs(sum(s.a) / sum(s0.a) - 1) < 1e-13 && Math.abs(sum(s.V) / sum(s0.V) - 1) < 1e-13, 'conserved');
   assert.ok(top(s) < 0.8 + 1e-9, `concentration up to ${top(s)}`);
+});
+
+test('close limits: a node that was just added is not removed again', () => {
+  const s = renodeAll(nodes((x, y) => [x, y], (x, y, A) => [A, A]), () => {}, { minEdge: 0.9, maxEdge: 1.2 });
+  assert.ok(s.passes < 20 && s.inserted < 500, `${s.passes} passes, ${s.inserted} nodes added, ${s.removed} removed`);
 });
 
 test('nothing happens while the spacing is good', () => {

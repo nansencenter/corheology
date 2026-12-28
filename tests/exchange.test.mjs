@@ -6,6 +6,7 @@ import { generateMesh } from '../src/mesh/generate.js';
 import { createOutline } from '../src/mesh/outline.js';
 import { triangulate } from '../src/mesh/voronoi.js';
 import { exchange } from '../src/mesh/exchange.js';
+import { WATER } from '../src/mesh/renode.js';
 
 const h = 20e3, L = 600e3;
 const square = { rings: [{ pts: [[0, 0], [L, 0], [L, L], [0, L]], type: ['closed', 'open', 'closed', 'closed'], sharp: true }] };
@@ -77,7 +78,7 @@ test('no cell gets denser or thicker than its neighbours were', () => {
 test('however far nodes move, ice is conserved and stays out of open water', () => {
   for (const [far, leave] of [[0.1, 0], [0.5, 0.02], [2, 0.05]]) {
     const rand = random(2), ice = Array.from({ length: n }, () => { const c = Math.max(0, 1.4 * rand() - 0.4); return [c, 2 * c]; });
-    ice[no + 7] = [0.009, 0.009];                          // a trace: counts as water
+    ice[no + 7] = [0.9 * WATER, 0.9 * WATER];              // so little ice counts as water
     const to = Array.from({ length: n }, (_, i) => {
       const x = X[i] + far * h * (2 * rand() - 1), y = Y[i] + far * h * (2 * rand() - 1);
       return i < no || outline.meets(X[i], Y[i], x, y) ? [X[i], Y[i]] : [x, y];
@@ -88,7 +89,7 @@ test('however far nodes move, ice is conserved and stays out of open water', () 
     for (const [v, v0] of [[s.a, s.a0], [s.V, s.V0]]) {
       assert.ok(Math.abs(sum(v) / sum(v0) - 1) < 1e-13, `${at}: ${sum(v)} from ${sum(v0)}`);
       s.was.forEach((i, k) => {
-        if (i < no || ice[i][0] < 0.01) assert.equal(v[k], v0[k], `${at}: water ${k} stays as it is`);
+        if (i < no || ice[i][0] < WATER) assert.equal(v[k], v0[k], `${at}: water ${k} stays as it is`);
         else assert.ok(v[k] > 0.4999 * v0[k], `${at}: cell ${k} keeps at least half of its ice`);
         if (v[k] !== v0[k]) changed++;
       });

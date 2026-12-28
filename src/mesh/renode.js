@@ -28,9 +28,9 @@
 import { REMESH_DEFAULTS } from './remesh.js';
 import { triangulate } from './voronoi.js';
 
-// A node with less ice than this (concentration) counts as open water here and
-// in exchange.js, as in the initial ice (model/init.js).
-export const WATER = 0.01;
+// A node with less ice than this (concentration) counts as open water, here, in
+// exchange.js and in model/nodal.js.
+export const WATER = 0.05;
 // Smallest distance of a new node from any other, × h (minEdge if that is more:
 // it would be removed again)
 const CLEAR = 0.6;

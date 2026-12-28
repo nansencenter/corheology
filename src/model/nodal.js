@@ -33,7 +33,9 @@
 //      each other, their cells change although the ice neither opens nor closes;
 //      the exchange keeps concentration and thickness as they were
 //   5. every `every` steps, or sooner if nodes move fast: renoding
-//   6. ice that no longer fits into its cell (a > A): next to the open boundary it
+//   6. nodes with less than 5 % ice (WATER in mesh/renode.js) become open water, and
+//      their neighbours get the ice
+//   7. ice that no longer fits into its cell (a > A): next to the open boundary it
 //      leaves the domain; elsewhere it ridges: a = A with the same volume, so the
 //      ice gets thicker (`ridged` counts the area that is lost in this way)
 
@@ -44,11 +46,10 @@ import { CLOSED, OPEN } from '../mesh/generate.js';
 import { createOutline } from '../mesh/outline.js';
 import { triangulate, shares, cellPolygons } from '../mesh/voronoi.js';
 import { exchange } from '../mesh/exchange.js';
-import { renode } from '../mesh/renode.js';
+import { renode, WATER } from '../mesh/renode.js';
 import { REMESH_DEFAULTS } from '../mesh/remesh.js';
 
 const OPEN_WATER_PASSES = 50;                         // as in the element scheme (model.js)
-const MIN_CONC = 0.01;                                // less than this starts as open water (init.js)
 const PASSES = 4;                                     // renoding: repeated at most so many times
 const FAR = 0.2;                                      // renoding: due when nodes may have moved this far, × h
 const NODE = ['x', 'y', 'u', 'v', 'a', 'V'];          // what is stored per node
@@ -121,6 +122,7 @@ export function createNodalModel(mesh, ice, inside, rheology, opts = {}) {
       }
     }
 
+    clearThin();
     fit();
     s.time += dt;
   }
@@ -188,7 +190,20 @@ export function createNodalModel(mesh, ice, inside, rheology, opts = {}) {
     }
   }
 
-  // 6. ice that no longer fits into its cell; concentration and thickness
+  // 6. nodes with little ice become open water: neighbours that hold enough get the
+  // ice, in equal parts. If there are none, the node keeps it, so that no ice is lost
+  function clearThin() {
+    const { a, V, mesh: { area, nb } } = s, enough = i => i >= no && a[i] >= WATER * area[i];
+    for (let i = no; i < a.length; i++) {
+      if (!(a[i] > 0) || enough(i)) continue;
+      const to = nb.list.subarray(nb.start[i], nb.start[i + 1]).filter(enough);
+      if (!to.length) continue;
+      for (const j of to) { a[j] += a[i] / to.length; V[j] += V[i] / to.length; }
+      a[i] = V[i] = 0;
+    }
+  }
+
+  // 7. ice that no longer fits into its cell; concentration and thickness
   function fit() {
     const { a, V, mesh: { area, openNb } } = s, n = a.length;
     s.c = new Float64Array(n); s.h = new Float64Array(n);
@@ -261,7 +276,7 @@ function requireFreeDrift(rheology) {
 
 // Ice of each node's cell from the ice of the triangles of `mesh`: ice area and
 // volume are summed over the shares of the triangles in the cell (voronoi.js). The
-// ice in the cells of outline nodes is left out.
+// ice in the cells of outline nodes is left out, and so is ice below the limit WATER.
 function nodalIce(mesh, ice, { order, no, edge }) {
   const { x, y, tri } = mesh, n = order.length, number = new Int32Array(n);
   order.forEach((old, i) => { number[old] = i; });
@@ -277,7 +292,7 @@ function nodalIce(mesh, ice, { order, no, edge }) {
   }
   for (let i = 0; i < n; i++) {
     const c = a[i] / A[i];
-    if (i < no || !(c >= MIN_CONC) || !(V[i] > 0)) a[i] = V[i] = 0;
+    if (i < no || !(c >= WATER) || !(V[i] > 0)) a[i] = V[i] = 0;
     else if (c > 1) { a[i] /= c; V[i] /= c; }         // shares can be negative: overshoot at an ice edge
   }
   return { a, V };

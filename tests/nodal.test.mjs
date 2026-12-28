@@ -7,6 +7,7 @@ import { makeThickness } from '../src/geo/field.js';
 import { buildDomain } from '../src/geo/domain.js';
 import { generateMesh } from '../src/mesh/generate.js';
 import { GAP } from '../src/mesh/outline.js';
+import { WATER } from '../src/mesh/renode.js';
 import { initialIce } from '../src/model/init.js';
 import { createModel } from '../src/model/model.js';
 import { createNodalModel } from '../src/model/nodal.js';
@@ -81,6 +82,33 @@ test('converging flow: concentration rises to 1, then the ice gets thicker', () 
     });
   }
   assert.ok(checkBudget(m, s0).ridged > 0);
+});
+
+test('nodes with less than 5 % ice become open water, and their neighbours get the ice', t => {
+  // compact ice inside a wide rim of loose ice, in a flow that opens it
+  const k = 0.002 / dt, from = (x, y) => Math.hypot(x - L / 2, y - L / 2) / h;
+  const m = model((x, y) => [k * (x - L / 2), k * (y - L / 2)], { remeshOn: false, c: (x, y) => (from(x, y) < 5 ? 1 : from(x, y) < 9 ? 0.06 : 0) });
+  const icy = () => m.state.a.reduce((n, a) => n + (a > 0), 0), s0 = m.stats(), n0 = icy();
+  assert.ok(m.state.c.every(c => c === 0 || c >= 0.05), 'none has less at the start');
+  run(m, 80);                                              // 0.06 becomes 0.044
+  const { a, c, mesh: { nb } } = m.state;
+  let left = 0;
+  c.forEach((v, i) => {
+    if (!(v > 0 && v < 0.05)) return;
+    left++;
+    assert.ok(nb.list.subarray(nb.start[i], nb.start[i + 1]).every(j => c[j] < 0.05), `node ${i}: a neighbour could take its ice`);
+  });
+  t.diagnostic(`${n0 - icy()} of ${n0} nodes became open water; ${left} keep less than 5 %, because no neighbour holds more`);
+  assert.ok(n0 - icy() > 20);
+  checkBudget(m, s0);
+
+  // two neighbours with less, alone in the open water: they keep it
+  const w = model(() => [0.1, 0], { c: 0 }), { no } = w.outline, { nb: { start, list }, area } = w.state.mesh;
+  const one = w.state.x.findIndex((x, i) => i >= no && from(x, w.state.y[i]) < 1);
+  const pair = [one, list.subarray(start[one], start[one + 1]).find(j => j >= no)], ice = pair.map(i => 0.03 * area[i]);
+  pair.forEach((i, q) => { w.state.a[i] = w.state.V[i] = ice[q]; });
+  run(w, 20);
+  assert.deepEqual([...w.state.a].filter(v => v > 0).sort(), ice.sort());
 });
 
 test('strain rate for the map: the ice opens and closes as the divergence says', t => {

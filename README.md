@@ -98,8 +98,9 @@ on a static host.
   other node; the map then shows these cells. The triangulation only tells
   which nodes are neighbours and is made anew every step. Instead of
   remeshing, nodes are added where they get sparse and removed where they
-  crowd, which conserves ice area and volume. The outline of the domain stays
-  fixed: nodes stop at the coast, and ice leaves through the open boundary.
+  crowd, which conserves ice area and volume. A node with less than 5% ice
+  becomes open water, and its neighbours get the ice. The outline of the domain
+  stays fixed: nodes stop at the coast, and ice leaves through the open boundary.
   Nodes on the outline hold no ice, so a strip of open water, half a cell
   wide, stays along it (about 4% of the domain at 20 km). Where nodes slide
   past each other, their cells change shape although the ice neither opens nor

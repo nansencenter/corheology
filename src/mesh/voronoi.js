@@ -47,6 +47,7 @@ const prev = e => (e % 3 === 0 ? e + 2 : e - 1);
 //   openNb   per node: 1 if a neighbour is on the open boundary
 //   total    sum of the triangles' areas, m²
 //   T, H, keep   all triangles as half-edges, and which are inside the domain
+//   share    per half-edge e: the share of node T[e]'s cell in triangle ⌊e / 3⌋, m²
 export function triangulate(x, y, outline) {
   const n = x.length, { no, h } = outline;
   const xy = new Float64Array(2 * n);
@@ -66,6 +67,7 @@ export function triangulate(x, y, outline) {
   }
 
   const area = new Float64Array(n), openNb = new Uint8Array(n), tri = new Uint32Array(3 * count);
+  const share = new Float64Array(T.length);
   const isOpen = i => i < no && outline.type[i] === OPEN;
   // is half-edge e on the outline (nothing inside the domain beyond it)?
   const outer = e => H[e] < 0 || !keep[(H[e] / 3) | 0];
@@ -76,11 +78,12 @@ export function triangulate(x, y, outline) {
     const e = 3 * t, a = T[e], b = T[e + 1], c = T[e + 2];
     tri[k++] = a; tri[k++] = b; tri[k++] = c;
     total += shares(x, y, a, b, c, outer(e + 1), outer(e + 2), outer(e), w);
+    share[e] = w[0]; share[e + 1] = w[1]; share[e + 2] = w[2];
     area[a] += w[0]; area[b] += w[1]; area[c] += w[2];
     if (isOpen(a) || isOpen(b) || isOpen(c)) openNb[a] = openNb[b] = openNb[c] = 1;
   }
 
-  return { tri, nb: nodeNeighbours(tri, n), area, openNb, total, T, H, keep };
+  return { tri, nb: nodeNeighbours(tri, n), area, openNb, total, T, H, keep, share };
 }
 
 // Shares of the cells of nodes a, b, c in their (counter-clockwise) triangle, m²,

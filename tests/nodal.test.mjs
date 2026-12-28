@@ -17,7 +17,7 @@ const free = byId('freedrift');
 
 // Tests with a given flow: a square, 30 cells wide, all closed but for the right side
 const h = 20e3, L = 30 * h, dt = 2000;
-const square = right => ({ rings: [{ pts: [[0, 0], [L, 0], [L, L], [0, L]], type: ['closed', right, 'closed', 'closed'], sharp: true }] });
+const square = (right, w = L) => ({ rings: [{ pts: [[0, 0], [w, 0], [w, w], [0, w]], type: ['closed', right, 'closed', 'closed'], sharp: true }] });
 const meshes = { closed: generateMesh(square('closed'), { h }), open: generateMesh(square('open'), { h }) };
 // c: concentration of the ice, 1 m thick; a number or a function of place
 function model(flow, { right = 'closed', c = 1, ...opts } = {}) {
@@ -29,6 +29,15 @@ function model(flow, { right = 'closed', c = 1, ...opts } = {}) {
   return createNodalModel(mesh, { c: conc, h: conc }, mesh.inside, free, { h, flow, ...opts });
 }
 const run = (m, steps, forcing) => { for (let k = 0; k < steps; k++) m.step(dt, forcing); return m; };
+
+// a flow that turns the ice around (X, X), by the angle a(r) per step at the distance r
+const turning = (X, a) => (x, y) => {
+  const px = x - X, py = y - X, t = a(Math.hypot(px, py)), c = Math.cos(t) - 1, s = Math.sin(t);
+  return [(px * c - py * s) / dt, (px * s + py * c) / dt];
+};
+// angle for the same shear, `shear` per step, everywhere between the radii r0 and r1;
+// inside r0 the ice turns as one piece, outside r1 it does not move
+const ring = (r0, r1, shear) => r => (r > r1 ? 0 : shear * Math.log(r1 / Math.max(r, r0)));
 
 // all ice is accounted for: still there, exported, or (area only) ridged
 function checkBudget(m, s0) {
@@ -54,12 +63,7 @@ test('uniform translation changes neither concentration nor thickness', () => {
 });
 
 test('rigid rotation: uniform ice stays uniform', () => {
-  const R = 0.4 * L, t = 0.01;                             // a turning disc; angle per step
-  const m = model((x, y) => {
-    const X = x - L / 2, Y = y - L / 2;
-    if (Math.hypot(X, Y) > R) return [0, 0];
-    return [(X * Math.cos(t) - Y * Math.sin(t) - X) / dt, (X * Math.sin(t) + Y * Math.cos(t) - Y) / dt];
-  }, { c: 0.8 });
+  const R = 0.4 * L, m = model(turning(L / 2, r => (r > R ? 0 : 0.01)), { c: 0.8 });
   const s0 = m.stats();
   run(m, 100);
   inner(m, R - 4 * h, i => assert.ok(Math.abs(m.state.c[i] - 0.8) < 1e-9 && Math.abs(m.state.h[i] - 0.8) < 1e-9, `node ${i}: ${m.state.c[i]}`));
@@ -79,27 +83,78 @@ test('converging flow: concentration rises to 1, then the ice gets thicker', () 
   assert.ok(checkBudget(m, s0).ridged > 0);
 });
 
-// A known weakness (see the top of nodal.js): the cells of sliding nodes change
-// their area, and compact ice ridges a little where they shrink.
-test('shear without convergence ridges only little ice', t => {
+// Where nodes slide past each other their cells change, but the ice does not: cells
+// exchange ice (mesh/exchange.js). Without that, 1.15 % of the ice would ridge here, and
+// the strength factor would be 0.78. A little remains: the velocity is linear in each
+// triangle, so a curved flow opens and closes the triangles a bit.
+test('shear without convergence ridges hardly any ice', t => {
   const R = 0.4 * L, turn = 0.004;                         // a vortex: angle per step at its centre
-  const m = model((x, y) => {
-    const X = x - L / 2, Y = y - L / 2, r = Math.hypot(X, Y), a = r < R ? turn * (1 - (r / R) ** 2) ** 2 : 0;
-    return [(X * Math.cos(a) - Y * Math.sin(a) - X) / dt, (X * Math.sin(a) + Y * Math.cos(a) - Y) / dt];
-  });
+  const m = model(turning(L / 2, r => (r < R ? turn * (1 - (r / R) ** 2) ** 2 : 0)));
   const s0 = m.stats(), steps = 100;
   run(m, steps);
   const s = checkBudget(m, s0);
   // the shear r · d(angle)/dr, mean over the disc
-  let shear = 0, n = 0, cmin = 1, csum = 0;
+  let shear = 0, n = 0, cmin = 1, strength = 0;            // strength: BBM's factor exp(−30 (1 − c))
   inner(m, R, i => {
     const r = Math.hypot(m.state.x[i] - L / 2, m.state.y[i] - L / 2) / R;
     shear += 4 * r * r * (1 - r * r) * turn * steps; n++;
-    cmin = Math.min(cmin, m.state.c[i]); csum += m.state.c[i];
+    cmin = Math.min(cmin, m.state.c[i]); strength += Math.exp(-30 * (1 - m.state.c[i]));
   });
   const lost = s.ridged / (Math.PI * R * R);
-  t.diagnostic(`mean shear ${(100 * shear / n).toFixed(0)} %: ${(100 * lost).toFixed(2)} % of the ice area ridged; concentration ${cmin.toFixed(3)}–1, mean ${(csum / n).toFixed(4)}`);
-  assert.ok(lost < 0.02, `${100 * lost} % ridged`);
+  t.diagnostic(`mean shear ${(100 * shear / n).toFixed(0)} %: ${(100 * lost).toFixed(2)} % of the ice area ridged; concentration ${cmin.toFixed(3)}–1, mean strength factor ${(strength / n).toFixed(3)}`);
+  assert.ok(lost < 0.0015, `${100 * lost} % ridged`);
+  assert.ok(cmin > 0.98 && strength / n > 0.95, `concentration from ${cmin}, strength factor ${strength / n}`);
+});
+
+test('a sheared ice edge stays sharp, and little ice ridges there', t => {
+  const m = model(turning(L / 2, ring(4 * h, 13 * h, 0.01)), { c: (x, y) => (Math.hypot(x - L / 2, y - L / 2) < 8 * h ? 1 : 0), remeshOn: false });
+  const s0 = m.stats(), water = m.state.a.map(a => (a > 0 ? 0 : 1));
+  run(m, 100);                                             // 100 % shear
+  assert.ok(m.state.a.every((a, i) => a > 0 !== water[i] > 0), 'open water stays open water');
+  const lost = checkBudget(m, s0).ridged / s0.area;
+  t.diagnostic(`${(100 * lost).toFixed(2)} % of the ice area ridged`);
+  assert.ok(lost < 0.007, `${100 * lost} % ridged`);       // 3.2 % without exchange
+});
+
+test('shear blurs the ice only a little', t => {
+  const L = 60 * h, wave = 6 * h, r0 = 7 * h;              // rings of thick and thin ice
+  const thick = r => Math.cos(2 * Math.PI * (r - r0) / wave), mesh = generateMesh(square('closed', L), { h }), { x, y, tri } = mesh;
+  const H = Float64Array.from({ length: tri.length / 3 }, (_, e) => {
+    const [i, j, k] = tri.subarray(3 * e, 3 * e + 3);
+    return 1 + 0.5 * thick(Math.hypot((x[i] + x[j] + x[k]) / 3 - L / 2, (y[i] + y[j] + y[k]) / 3 - L / 2));
+  });
+  const m = createNodalModel(mesh, { c: H.map(() => 0.9), h: H }, null, free, { h, flow: turning(L / 2, ring(r0, 27 * h, 0.01)) });
+  const amplitude = () => {                                // over two waves
+    const { x, y, V, mesh: { area } } = m.state;
+    let p = 0, q = 0;
+    for (let i = m.outline.no; i < x.length; i++) {
+      const r = Math.hypot(x[i] - L / 2, y[i] - L / 2);
+      if (r > r0 + wave && r < r0 + 3 * wave) { p += (V[i] - area[i]) * thick(r); q += area[i] * thick(r) ** 2; }
+    }
+    return p / q;
+  };
+  const before = amplitude();
+  run(m, 100);                                             // 100 % shear
+  const left = amplitude() / before, blur = Math.sqrt(-2 * Math.log(left)) * wave / (2 * Math.PI) / h;
+  t.diagnostic(`${(100 * left).toFixed(1)} % of the amplitude left: smoothed over ${blur.toFixed(2)} cell widths`);
+  assert.ok(left > 0.96 && left < 1, `${100 * left} % left`);
+});
+
+test('compact ice that slides along the coast stays nearly compact', t => {
+  const R = 15 * h, pts = Array.from({ length: 94 }, (_, i) => [R * Math.cos(2 * Math.PI * i / 94), R * Math.sin(2 * Math.PI * i / 94)]);
+  const mesh = generateMesh({ rings: [{ pts, type: pts.map(() => 'closed'), sharp: true }] }, { h }), one = new Float64Array(mesh.tri.length / 3).fill(1);
+  // all ice turns as one piece, by 0.05 cells per step along the coast
+  const m = createNodalModel(mesh, { c: one, h: one }, null, free, { h, flow: turning(0, () => 0.05 * h / R) }), s0 = m.stats();
+  run(m, 100);                                             // five cells
+  const { x, y, c } = m.state;
+  let row = 0, n = 0;
+  for (let i = m.outline.no; i < x.length; i++) {
+    const r = Math.hypot(x[i], y[i]);
+    if (r > R - h) { row += c[i]; n++; } else if (r < R - 4 * h) assert.ok(c[i] > 1 - 1e-6, `node ${i}, ${(R - r) / h} h from the coast: ${c[i]}`);
+  }
+  const lost = checkBudget(m, s0).ridged / s0.area;
+  t.diagnostic(`concentration ${(row / n).toFixed(3)} in the ${n} cells along the coast; ${(100 * lost).toFixed(2)} % of the ice area ridged`);
+  assert.ok(row / n > 0.95 && lost < 0.006, `concentration ${row / n}, ${100 * lost} % ridged`);
 });
 
 test('drift towards the coast: nodes stop in front of it, and the ice piles up to the limit', () => {
@@ -160,6 +215,19 @@ test('a storm with time steps of two hours, from rest: no node is faster than fr
   t.diagnostic(`closest nodes: ${closest.toFixed(2)} h`);
   assert.ok(closest > 0.1, `nodes only ${closest} h apart`);
   assert.ok(checkBudget(m, s0).exported.area + m.stats().ridged > 0.5 * s0.area, 'the ice has moved');
+});
+
+test('a storm that moves nodes by almost a cell per step does not pile ice up', t => {
+  const mesh = { ...meshes.open, x: meshes.open.x.map(v => v / 4), y: meshes.open.y.map(v => v / 4) }, ice = new Float64Array(mesh.tri.length / 3).fill(0.9);
+  const m = createNodalModel(mesh, { c: ice, h: ice }, null, free, { h: h / 4, maxPile: 20 }), s0 = m.stats();
+  let thickest = 0;
+  for (let k = 0; k < 60; k++) {
+    m.step(7200, { windSpeed: 30, windDir: 180, Ca: 2.125e-3, Cw: 6.1625e-3, turn: 20 });
+    m.state.a.forEach((a, i) => { if (a > 0) thickest = Math.max(thickest, m.state.V[i] / a); });
+  }
+  checkBudget(m, s0);
+  t.diagnostic(`up to ${thickest.toFixed(1)} m thick, limit 20 m`);
+  assert.ok(thickest < 22, `${thickest} m`);               // 60 m if triangles that turn over exchange ice
 });
 
 test('ten days on the Arctic: fixed domain, good spacing, conserved ice, and maps like those of the element scheme', t => {

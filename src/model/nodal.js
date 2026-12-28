@@ -27,17 +27,19 @@
 //   3. new triangulation and cell areas. Nothing stops ice squeezing into the
 //      coast in free drift, so nodes whose slab thickness would exceed `maxPile`
 //      go back to where they were, with their neighbours
-//   4. every `every` steps, or sooner if nodes move fast: renoding
-//   5. ice that no longer fits into its cell (a > A): next to the open boundary it
+//   4. neighbouring cells exchange ice (mesh/exchange.js). Where nodes slide past
+//      each other, their cells change although the ice neither opens nor closes;
+//      the exchange keeps concentration and thickness as they were
+//   5. every `every` steps, or sooner if nodes move fast: renoding
+//   6. ice that no longer fits into its cell (a > A): next to the open boundary it
 //      leaves the domain; elsewhere it ridges: a = A with the same volume, so the
-//      ice gets thicker. A Voronoi cell also shrinks when its neighbours slide
-//      past, so some ice ridges that a rheology would not ridge
-//      (`ridged` counts the area that is lost in this way).
+//      ice gets thicker (`ridged` counts the area that is lost in this way)
 
 import { coriolis, fillOpenWater, solveVelocity, PHYSICS } from '../physics/momentum.js';
 import { CLOSED, OPEN } from '../mesh/generate.js';
 import { createOutline } from '../mesh/outline.js';
 import { triangulate, shares, cellPolygons } from '../mesh/voronoi.js';
+import { exchange } from '../mesh/exchange.js';
 import { renode } from '../mesh/renode.js';
 import { REMESH_DEFAULTS } from '../mesh/remesh.js';
 
@@ -77,6 +79,7 @@ export function createNodalModel(mesh, ice, inside, rheology, opts = {}) {
     velocities(dt, forcing);
 
     // 2. move
+    const old = s.mesh;
     const left = new Uint8Array(s.x.length);          // nodes that leave through the open boundary
     let ox = s.x.slice(), oy = s.y.slice(), leaving = false, fastest = 0;
     for (let i = no; i < left.length; i++) {
@@ -98,7 +101,12 @@ export function createNodalModel(mesh, ice, inside, rheology, opts = {}) {
     connect();
     limitPile(ox, oy);
 
-    // 4. renoding
+    // 4. exchange of ice between neighbouring cells
+    let n = 0;
+    const number = Int32Array.from(left, gone => (gone ? -1 : n++));   // new number of each old node
+    exchange(s, old, number, outline);
+
+    // 5. renoding
     if (remeshOn && (--quiet < 0 || path > FAR * h)) {
       quiet = remeshOpts.every - 1; path = 0;
       for (let pass = 0; pass < PASSES; pass++) {
@@ -176,7 +184,7 @@ export function createNodalModel(mesh, ice, inside, rheology, opts = {}) {
     }
   }
 
-  // 5. ice that no longer fits into its cell; concentration and thickness
+  // 6. ice that no longer fits into its cell; concentration and thickness
   function fit() {
     const { a, V, mesh: { area, openNb } } = s, n = a.length;
     s.c = new Float64Array(n); s.h = new Float64Array(n);

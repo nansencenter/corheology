@@ -11,6 +11,7 @@
 // Nodal scheme: there (model/nodal.js) the elements are the Voronoi cells of the nodes,
 // and everything below that is said of a triangle holds for a cell. Its size is the mean
 // distance to its neighbours, and its altitude the smallest one of the triangles around.
+// Only cells with ice are passed to the functions; createState() gets the number of all nodes.
 //
 // Threads: the model may call prepare() and stress() in several threads at
 // once, each with its own contiguous range of triangles: ctx.ne is then the

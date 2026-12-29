@@ -55,6 +55,11 @@
 // carry no load, and the nodes next to the coast would hardly feel it. So here these
 // cells reach up to the coast: they fill the strip with their own ice and stress.
 //
+// Threads. Each thread has a range of the cells (model/nodalsteps.js). At its border, cells of
+// other threads act on its nodes. So a thread adds up the forces of all cells that act on its
+// nodes, its own and these, in the order of their numbers. One thread does the same, and so the
+// results are the same to the last bit for any number of threads.
+//
 // Never take the divergence from the change of a cell's area instead: where
 // nodes slide past each other, cells change their area although the ice neither
 // opens nor closes (mesh/exchange.js).
@@ -107,44 +112,70 @@ export function cellWeights({ tri, share }, no, water) {
 //   h            effective thickness of the cells, m
 //   stiff        α E of the cells for the damping, Pa; none if left out. If D is a sum of
 //                velocities, not yet multiplied by the sub-step, stiff must contain the sub-step
-export function cellOperator(x, y, mesh, no, water, h, stiff = new Float64Array(x.length)) {
-  const { tri, nb } = mesh, n = x.length, { weight, size } = cellWeights(mesh, no, water);
-  const start = new Int32Array(n + 1), volume = size.map((A, i) => A * h[i]);
-  for (let i = 0; i < n; i++) start[i + 1] = start[i] + (i < no || water[i] ? 0 : 1 + nb.start[i + 1] - nb.start[i]);
-  const F = () => new Float64Array(start[n]), list = new Int32Array(start[n]), bx = F(), by = F(), spring = F();
-  for (let i = no; i < n; i++) {
-    if (water[i]) continue;
-    list[start[i]] = i;
-    for (let q = start[i] + 1, k = nb.start[i]; q < start[i + 1]; q++, k++) list[q] = nb.list[k];
+//   cells        if not all nodes are wanted: those with ice. Cell k is then that of node
+//                cells[k], also in h, stiff and list. The coast is left out: it is at rest
+//   make         makes an array of zeros, of the given type and length
+export function cellOperator(x, y, mesh, no, water, h, stiff = null, cells = which(x.length, () => true), make = (Type, n) => new Type(n)) {
+  const { tri, nb } = mesh, m = cells.length, { weight, size } = cellWeights(mesh, no, water), F = n => make(Float64Array, n);
+  const number = new Int32Array(x.length).fill(-1), start = make(Int32Array, m + 1), volume = F(m);
+  for (let k = 0; k < m; k++) { number[cells[k]] = k; volume[k] = size[cells[k]] * h[k]; }
+  stiff ??= F(m);
+  const list = make(Int32Array, m + nb.list.length);       // there may be fewer entries
+  let end = 0;
+  for (let k = 0; k < m; k++) {
+    const i = cells[k];
+    if (i >= no && !water[i]) {
+      list[end++] = k;
+      for (let q = nb.start[i]; q < nb.start[i + 1]; q++) { const j = number[nb.list[q]]; if (j >= 0) list[end++] = j; }
+    }
+    start[k + 1] = end;
   }
-  const gx = new Float64Array(3), gy = new Float64Array(3);
+  const bx = F(end), by = F(end), spring = F(end), at = new Int32Array(3), gx = new Float64Array(3), gy = new Float64Array(3);
   for (let q = 0; q < tri.length; q += 3) {
     if (weight[q] === 0 && weight[q + 1] === 0 && weight[q + 2] === 0) continue;
     const a = tri[q], b = tri[q + 1], c = tri[q + 2];
     const f = 1 / ((x[b] - x[a]) * (y[c] - y[a]) - (x[c] - x[a]) * (y[b] - y[a]));
     gx[0] = (y[b] - y[c]) * f; gx[1] = (y[c] - y[a]) * f; gx[2] = (y[a] - y[b]) * f;
     gy[0] = (x[c] - x[b]) * f; gy[1] = (x[a] - x[c]) * f; gy[2] = (x[b] - x[a]) * f;
-    // stiffness × volume of the triangle, from its three cells
-    const hold = weight[q] * volume[a] * stiff[a] + weight[q + 1] * volume[b] * stiff[b] + weight[q + 2] * volume[c] * stiff[c];
+    let hold = 0;                                          // stiffness × volume of the triangle, from its cells
     for (let k = 0; k < 3; k++) {
-      const i = tri[q + k], w = weight[q + k];
-      if (i < no) continue;
-      for (let m = 0; m < 3; m++) {
-        const j = tri[q + m];
+      at[k] = number[tri[q + k]];
+      if (weight[q + k] > 0) hold += weight[q + k] * volume[at[k]] * stiff[at[k]];
+    }
+    for (let k = 0; k < 3; k++) {
+      const i = at[k], w = weight[q + k];
+      if (w === 0) continue;                               // on the outline
+      for (let l = 0; l < 3; l++) {
+        if (at[l] < 0) continue;                           // left out
         let e = start[i];
-        while (list[e] !== j) e++;
-        bx[e] += w * gx[m]; by[e] += w * gy[m];
-        spring[e] += hold * (gx[k] * gx[m] + gy[k] * gy[m]);
+        while (list[e] !== at[l]) e++;
+        bx[e] += w * gx[l]; by[e] += w * gy[l];
+        spring[e] += hold * (gx[k] * gx[l] + gy[k] * gy[l]);
       }
     }
   }
   return { start, list, bx, by, spring, stiff, volume };
 }
 
-// Strain rate of each cell, 1/s, from the velocities u, v of the nodes; into exx, eyy, exy.
-// The velocity gradient is added to `sum`, if there is one: ∂u/∂x, ∂u/∂y, ∂v/∂x, ∂v/∂y of each cell
-export function cellStrainRate({ start, list, bx, by }, u, v, exx, eyy, exy, sum = null) {
-  for (let i = 0, q = 0; i < exx.length; i++) {
+// The numbers i < n for which is(i) holds
+export function which(n, is) {
+  const out = new Int32Array(n);
+  let m = 0;
+  for (let i = 0; i < n; i++) if (is(i)) out[m++] = i;
+  return out.subarray(0, m);
+}
+
+// The cells that act on the nodes from ≤ j < to
+export function actingCells({ start, list }, from, to) {
+  const acts = new Uint8Array(start.length - 1);
+  for (let q = start[from]; q < start[to]; q++) acts[list[q]] = 1;     // two cells act on each other's node, or neither does
+  return which(acts.length, i => acts[i]);
+}
+
+// Strain rate of the cells from ≤ i < to, 1/s, from the velocities u, v of the nodes; into exx, eyy,
+// exy. The velocity gradient is added to `sum`, if there is one: ∂u/∂x, ∂u/∂y, ∂v/∂x, ∂v/∂y of each cell
+export function cellStrainRate({ start, list, bx, by }, u, v, exx, eyy, exy, sum = null, from = 0, to = exx.length) {
+  for (let i = from, q = start[from]; i < to; i++) {
     let ux = 0, uy = 0, vx = 0, vy = 0;
     for (const end = start[i + 1]; q < end; q++) {
       const j = list[q], uj = u[j], vj = v[j], gx = bx[q], gy = by[q];
@@ -155,14 +186,15 @@ export function cellStrainRate({ start, list, bx, by }, u, v, exx, eyy, exy, sum
   }
 }
 
-// Force of the ice on each node, N, into fx, fy
+// Adds the force of the ice on each node, N, to fx, fy
 //   sxx, syy, sxy   stress of the cells, Pa
 //   Dx, Dy, sum     for the damping: displacement of the nodes, 0 on the outline, and its
 //                   gradient in the cells as added up by cellStrainRate
-export function cellForce({ start, list, bx, by, spring, stiff, volume }, sxx, syy, sxy, Dx, Dy, sum, fx, fy) {
-  fx.fill(0); fy.fill(0);
-  for (let i = 0, q = 0; i < fx.length; i++) {
-    const end = start[i + 1];
+//   cells           the cells that act, in the order of their numbers; all if left out
+export function cellForce({ start, list, bx, by, spring, stiff, volume }, sxx, syy, sxy, Dx, Dy, sum, fx, fy, cells = which(sxx.length, () => true)) {
+  for (let c = 0; c < cells.length; c++) {
+    const i = cells[c], end = start[i + 1];
+    let q = start[i];
     if (q === end) continue;
     const w = volume[i], a = stiff[i], k = 4 * i, dx = Dx[i], dy = Dy[i];
     const s11 = w * (sxx[i] - a * sum[k]), s12 = w * (sxy[i] - a * sum[k + 1]);
@@ -172,15 +204,6 @@ export function cellForce({ start, list, bx, by, spring, stiff, volume }, sxx, s
       fx[j] -= gx * s11 + gy * s12 + p * dx; fy[j] -= gx * s21 + gy * s22 + p * dy;
     }
   }
-}
-
-// `count` arrays of n zeros, for loops that use many arrays at once. Large arrays made one by
-// one all start at the same place of a memory page, and push each other out of the
-// processor's cache: such loops can be 10 times slower. Here each array starts a
-// little further on in its page than the one before
-export function arrays(count, n) {
-  const PAGE = 2048, step = Math.ceil(n / PAGE) * PAGE + 136, all = new Float64Array(count * step);
-  return Array.from({ length: count }, (_, k) => all.subarray(k * step, k * step + n));
 }
 
 // Two sizes of each cell, m, for the rheology:

@@ -124,6 +124,7 @@ test('damping: against the displacement since the start of the step, with the st
     for (let k = 0; k < N; k++) {
       const sum = new Float64Array(4 * n);
       cellStrainRate(op, ...D, F(), F(), F(), sum);
+      f.forEach(a => a.fill(0));
       cellForce(op, F(), F(), F(), ...D, sum, ...f);
       for (let i = no; i < n; i++) for (const c of [0, 1]) {
         U[c][i] += tau * f[c][i] / (PHYSICS.rhoIce * V[i] / a[i] * cells.area[i]);
@@ -143,6 +144,40 @@ test('damping: against the displacement since the start of the step, with the st
     }
     assert.ok(damping > 0 ? far(want, start) > 0.05 : far(want, start) === 0, `${name}: the velocity changes by up to ${far(want, start)} m/s`);
   }
+});
+
+test('stress scales with the area of its own cell, in ice next to open water too', () => {
+  // the rheology leaves the stress alone; loose ice on the left, each node with its own velocity
+  const mesh = box('closed'), ice = full(mesh, 0.5), { x, tri } = mesh;
+  for (let e = 0; e < ice.c.length; e++) if (x[tri[3 * e]] > L / 2) ice.c[e] = ice.h[e] = 0;
+  const lazy = { createState: n => ({ sxx: new Float64Array(n), syy: new Float64Array(n), sxy: new Float64Array(n) }), stress() {} };
+  const m = createNodalModel(mesh, ice, mesh.inside, lazy, { h, remeshOn: false, flow: (x, y) => [0.1 * Math.sin(x + y), 0.1 * Math.cos(3 * x - y)] });
+  const s = m.state, n = s.x.length, { no } = m.outline, F = () => new Float64Array(n);
+  for (const [q, k] of ['sxx', 'syy', 'sxy'].entries()) s.rstate[k].forEach((_, i, arr) => { arr[i] = s.a[i] > 0 ? 1 + q + Math.sin(i) : 0; });
+  const before = structuredClone(s.rstate), icy = s.a.map(a => +(a > 0));
+  const op = cellOperator(s.x, s.y, s.mesh, no, Uint8Array.from(icy, (is, i) => +(i >= no && !is)), s.h), exx = F(), eyy = F();
+  m.step(dt, null, {});
+  cellStrainRate(op, s.u, s.v, exx, eyy, F());
+  let cells = 0, most = 0;
+  for (let i = no; i < n; i++) {
+    const r = 1 / (1 + dt * (exx[i] + eyy[i]));
+    if (icy[i]) { cells++; most = Math.max(most, Math.abs(r - 1)); }
+    for (const [k, arr] of Object.entries(before)) assert.ok(Math.abs(s.rstate[k][i] - r * arr[i]) < 1e-12, `${k} at node ${i}: ${s.rstate[k][i]} from ${arr[i]}, area × ${1 / r}`);
+  }
+  assert.ok(cells > 100 && cells < 0.7 * (n - no) && most > 0.002, `${cells} cells with ice, area changes by up to ${most}`);
+});
+
+test('a rheology that needs no sub-steps: from rest, ice without stress moves as in free drift', () => {
+  // in one long step, the drag of the old velocity would let it become far too fast
+  const mesh = box('closed'), none = { createState: () => ({}), stress() {} };
+  const [a, b] = [none, byId('freedrift')].map(rheology => {
+    const m = createNodalModel(mesh, full(mesh, 0.5), mesh.inside, rheology, { h });
+    m.step(dt, wind(20, 0), {});
+    assert.equal(m.stats().substeps, 1);
+    return m.state;
+  });
+  assert.ok(Math.max(...a.v) > 0.2 && Math.max(...a.v) < 0.6, `up to ${Math.max(...a.v)} m/s`);
+  for (const k of ['us', 'vs', 'u', 'v', 'x', 'y']) assert.deepEqual(a[k], b[k], k);
 });
 
 test('ice that leaves through the open boundary takes its stress and damage along', () => {

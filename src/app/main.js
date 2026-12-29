@@ -187,7 +187,7 @@ function restart() {
   if (num('threads') > cores) $('threads').value = cores;
   $('threads-note').textContent = crossOriginIsolated
     ? `The elastic sub-steps (BBM) are shared between this many threads; this computer has ${cores} cores. `
-      + 'Results differ from one thread only by rounding. Small meshes use one thread.'
+      + 'Small meshes use one thread. The number of threads does not change the results, except for rounding with ice on the elements.'
     : 'This page is not cross-origin isolated, so the browser does not allow threads to share memory: '
       + 'the model runs on one thread. Reloading the page usually fixes it.';
 }

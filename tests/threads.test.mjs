@@ -1,4 +1,4 @@
-// Threads for the sub-steps (model/pool.js, model/substep.js).
+// Threads for the sub-steps (model/pool.js, model/substep.js; nodal scheme: model/nodalsteps.js).
 // Run with: node --test tests/
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -9,7 +9,8 @@ import { buildDomain } from '../src/geo/domain.js';
 import { generateMesh } from '../src/mesh/generate.js';
 import { initialIce } from '../src/model/init.js';
 import { createModel } from '../src/model/model.js';
-import { createPool } from '../src/model/pool.js';
+import { createNodalModel } from '../src/model/nodal.js';
+import { createPool, createStore } from '../src/model/pool.js';
 import { byId, paramValues } from '../src/rheology/index.js';
 
 const J = f => JSON.parse(readFileSync(new URL('../data/' + f, import.meta.url)));
@@ -69,4 +70,84 @@ test('a failing thread stops the step with an error, not a hang', async () => {
   assert.ok(q.broken);
   m.step(900, wind, p);                      // and the model goes on, on one thread
   assert.equal(m.stats().threads, 1);
+});
+
+// --- nodal scheme: here the results do not depend on the number of threads at all ---
+
+const nodal = (rheology = bbm, m = mesh, i = ice) => createNodalModel(m, i, m.inside, rheology, { params: p, remesh: { minEdge: 0.6, maxEdge: 1.4 } });
+async function pool(threads) { const q = await createPool(threads); pools.push(q); assert.ok(q, 'pool started'); return q; }
+// compact ice, 1 m thick, in a square with a coast on three sides, or on all: [mesh, ice]
+function square(L, right) {
+  const m = generateMesh({ rings: [{ pts: [[0, 0], [L, 0], [L, L], [0, L]], type: ['closed', right, 'closed', 'closed'], sharp: true }] }, { h: 50e3 }), one = new Float64Array(m.tri.length / 3).fill(1);
+  return [m, { c: one, h: one }];
+}
+const storm = k => ({ ...wind, windSpeed: 25, windDir: 60 * Math.floor(k / 4) });
+// all that is stored, to the last bit
+function same(a, b, what) {
+  for (const k of ['x', 'y', 'u', 'v', 'us', 'vs', 'a', 'V']) assert.ok(a.state[k].length === b.state[k].length && a.state[k].every((q, i) => q === b.state[k][i]), `${what}: ${k}`);
+  for (const [k, arr] of Object.entries(a.state.rstate)) assert.ok(arr.every((q, i) => q === b.state.rstate[k][i]), `${what}: ${k}`);
+}
+
+test('nodal scheme: the same results to the last bit, whatever the number of threads', async t => {
+  const pools = { 1: null, 2: await pool(2), 3: await pool(3), 5: await pool(5) };
+  const box = square(1000e3, 'open'), events = { inserted: 0, removed: 0, left: 0 };
+  for (const [name, create, steps, wind] of [['Arctic', () => nodal(), 16, storm], ['box, open on the right', () => nodal(bbm, ...box), 60, () => ({ ...storm(0), windDir: 80 })]]) {
+    const one = create(), several = [2, 3, 5].map(threads => ({ threads, m: create() })), changing = create();
+    for (const { m, threads } of several) m.setPool(pools[threads]);
+    for (let k = 0; k < steps; k++) {
+      one.step(900, wind(k), p);
+      for (const { m, threads } of several) { m.step(900, wind(k), p); assert.equal(m.stats().threads, threads); }
+      const threads = [1, 2, 5][k % 3];
+      changing.setPool(pools[threads]);
+      changing.step(900, wind(k), p);
+      assert.equal(changing.stats().threads, threads);
+    }
+    for (const { m, threads } of several) same(one, m, `${name}, ${threads} threads`);
+    same(one, changing, `${name}, the number of threads changes while the model runs`);
+    const { renoding: r, exported, threads } = one.stats();
+    assert.equal(threads, 1);
+    events.inserted += r.inserted; events.removed += r.removed; events.left += exported.area / 1e6;
+  }
+  t.diagnostic(`${events.inserted} nodes added, ${events.removed} removed, ${events.left.toFixed(0)} km² of ice left`);
+  assert.ok(events.inserted > 20 && events.removed > 20 && events.left > 1e4);
+});
+
+test('nodal scheme: one thread for little ice, for rheologies the helpers do not know, and without stress', async () => {
+  const q = await pool(2), free = byId('freedrift');
+  for (const [name, m] of [['little ice', nodal(bbm, ...square(200e3, 'closed'))], ['own rheology', nodal({ ...bbm, id: 'own-bbm' })], ['free drift', nodal(free)]]) {
+    m.setPool(q);
+    m.step(900, wind, p);
+    assert.equal(m.stats().threads, 1, name);
+  }
+  const m = nodal(); m.setPool(q); m.step(900, wind, p);
+  assert.equal(m.stats().threads, 2, 'BBM on the Arctic');
+  m.setRheology(free, {}); m.step(900, wind, {});
+  assert.equal(m.stats().threads, 1, 'after a change to free drift');
+});
+
+test('nodal scheme: after a thread has failed, the model goes on as if nothing had happened', async () => {
+  const q = await pool(3), a = nodal(), b = nodal();
+  b.setPool(q);
+  for (const m of [a, b]) m.step(900, wind, p);
+  assert.throws(() => b.step(900, wind, { ...p, lambda0: 1n }));   // BigInt × number: TypeError in every thread
+  assert.ok(q.broken);
+  for (const m of [a, b]) m.step(900, wind, p);
+  assert.equal(b.stats().threads, 1);
+  same(a, b, 'after the failure');
+});
+
+test('memory for the sub-steps: zeros, each array on its own, none at the same place of a page; used again', () => {
+  const store = createStore();
+  for (const share of [false, true]) for (const n of [1, 1000, 2048, 35266, 35266, 100]) {
+    store.clear(share);
+    const list = [...Array.from({ length: 11 }, () => store.take(Float64Array, n)), store.take(Uint8Array, n), store.take(Int32Array, n), store.take(Float64Array, 0)];
+    list.forEach((a, k) => { assert.ok(a.length === (k < 13 ? n : 0) && a.every(v => v === 0) && a.buffer instanceof SharedArrayBuffer === share); a.fill(k + 1); });
+    list.forEach((a, k) => assert.ok(a.every(v => v === k + 1), `array ${k} of ${n} numbers keeps its values`));
+    const at = list.map(a => a.byteOffset % 16384).sort((a, b) => a - b);   // a page: 16 kB
+    at.forEach((b, k) => assert.ok(k === 0 || b - at[k - 1] >= 1024, `${n} numbers: places ${at}`));
+  }
+  const take = () => { store.clear(true); return [store.take(Float64Array, 5000), store.take(Float64Array, 7000)]; };
+  take();
+  const [a, b] = take(), [c] = take();
+  assert.ok(a.buffer === b.buffer && a.buffer === c.buffer && a.byteOffset === c.byteOffset, 'one block, kept for the next step');
 });

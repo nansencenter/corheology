@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { generateMesh, OPEN } from '../src/mesh/generate.js';
 import { createOutline } from '../src/mesh/outline.js';
 import { triangulate } from '../src/mesh/voronoi.js';
-import { cellWeights, cellOperator, cellStrainRate, cellForce, cellSizes, arrays } from '../src/numerics/cells.js';
+import { cellWeights, cellOperator, cellStrainRate, cellForce, cellSizes, actingCells, which } from '../src/numerics/cells.js';
 
 // a square, open on the right, with a cape on the left
 const L = 800e3, domain = { rings: [{
@@ -134,7 +134,7 @@ test('force: for any motion, its power is that of the stress in the cells', () =
   const still = [F(() => 0), F(() => 0), new Float64Array(4 * n)];   // nothing for the damping
   for (const water of [new Uint8Array(n), openWater(s)]) {
     const h = F(() => 2 + rand()), u = F(rand), v = F(rand), S = [0, 1, 2].map(() => F(() => 1e4 * rand()));
-    const op = cellOperator(x, y, mesh, no, water, h), { size } = cellWeights(mesh, no, water), e = [0, 1, 2].map(() => F(() => NaN)), f = [0, 1].map(() => F(() => NaN));
+    const op = cellOperator(x, y, mesh, no, water, h), { size } = cellWeights(mesh, no, water), e = [0, 1, 2].map(() => F(() => NaN)), f = [0, 1].map(() => F(() => 0));
     cellStrainRate(op, u, v, ...e);
     cellForce(op, ...S, ...still, ...f);
     let force = 0, stress = 0, all = 0;
@@ -221,13 +221,31 @@ test('damping: no force where the ice deforms evenly; a node that is out of plac
   assert.equal(size(damping(cellOperator(x, y, mesh, no, water, one), ...bump)), 0);
 });
 
-test('arrays for the loops: zeros, each on its own, and none at the same place of a memory page', () => {
-  for (const n of [1, 1000, 2048, 35266]) {
-    const list = arrays(11, n);
-    list.forEach((a, k) => { assert.ok(a.length === n && a.every(v => v === 0)); a.fill(k); });
-    list.forEach((a, k) => assert.ok(a.every(v => v === k), `array ${k} of ${n} numbers keeps its values`));
-    const at = list.map(a => a.byteOffset % 16384).sort((a, b) => a - b);   // a page: 16 kB
-    at.forEach((b, k) => assert.ok(k === 0 || b - at[k - 1] >= 1024, `${n} numbers: places ${at}`));
+test('for the nodes with ice alone, and for a part of them: the same to the last bit', () => {
+  const s = nodes(20e3), { x, y, no, mesh } = s, n = x.length, rand = random(9), water = openWater(s), ice = i => i >= no && !water[i];
+  const cells = which(n, ice), m = cells.length, pick = a => Float64Array.from(cells, i => a[i]);
+  assert.ok([...cells].every(ice) && m === Array.from(x, (_, i) => ice(i)).filter(q => q).length && m < 0.8 * n, `${m} of ${n} nodes`);
+  // coast and water are at rest
+  const F = f => Float64Array.from({ length: n }, (_, i) => (ice(i) ? f() : 0)), h = F(() => 2 + rand()), stiff = F(() => 1e7 * (2 + rand()));
+  const [u, v, dx, dy, ...S] = Array.from({ length: 7 }, (_, k) => F(() => (k < 4 ? 1 : 1e4) * rand()));
+  const op = cellOperator(x, y, mesh, no, water, h, stiff), own = cellOperator(x, y, mesh, no, water, pick(h), pick(stiff), cells);
+  const run = (op, pick, acting) => {
+    const N = pick(u).length, [exx, eyy, exy, fx, fy] = Array.from({ length: 5 }, () => new Float64Array(N)), sum = new Float64Array(4 * N);
+    cellStrainRate(op, pick(u), pick(v), exx, eyy, exy, sum);
+    cellForce(op, ...S.map(pick), pick(dx), pick(dy), sum, fx, fy, acting);
+    return { exx, eyy, exy, fx, fy };
+  };
+  const all = run(op, a => a), some = run(own, pick);
+  for (const [k, a] of Object.entries(all)) assert.ok(cells.every((i, c) => some[k][c] === a[i]) && some[k].some(q => q !== 0), k);
+  // each thread adds up the forces on a range of the nodes, from the cells that act on them
+  for (const K of [2, 5]) for (let k = 0; k < K; k++) {
+    const from = Math.floor(m * k / K), to = Math.floor(m * (k + 1) / K), acting = actingCells(own, from, to), part = run(own, pick, acting);
+    assert.ok(acting.length >= to - from && acting.length < to - from + 0.4 * m / K && acting.every((c, q) => q === 0 || c > acting[q - 1]), `${acting.length} cells act on ${to - from} nodes`);
+    for (const f of ['fx', 'fy']) assert.ok(part[f].subarray(from, to).every((q, i) => q === some[f][from + i]), `${f} of part ${k + 1} of ${K}`);
+    // the strain rate of these cells, and no others
+    const e = Array.from({ length: 3 }, () => new Float64Array(m).fill(NaN));
+    cellStrainRate(own, pick(u), pick(v), ...e, null, from, to);
+    assert.ok(e[0].every((q, i) => (i >= from && i < to ? q === some.exx[i] : Number.isNaN(q))), `strain rate of part ${k + 1} of ${K}`);
   }
 });
 

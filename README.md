@@ -132,13 +132,15 @@ on a static host.
   the damage.
 - **Threads.** The sub-steps (strain rate, stress, forces, velocities) can
   be shared between threads, each taking a compact patch of the mesh; set the
-  number in the Numerics tab (default 2). At 10 km, BBM runs 1.85× faster on
-  2 threads and 3.2× on 4 than on one. Threads need shared memory, which
-  browsers allow only on cross-origin isolated pages; `coi-sw.js`, a small
-  service worker, makes the page isolated on static hosting (the page reloads
-  once on the first visit). Otherwise the model runs on one thread. Results
-  differ from one thread only by rounding; for a given number of threads they
-  are reproducible. The nodal scheme runs on one thread so far.
+  number in the Numerics tab (default 2). At 10 km, BBM runs 1.8× faster on
+  2 threads and 3× on 4 than on one, and 1.7× and 2.8× in the nodal scheme,
+  which takes about two thirds of the time of the element scheme. Threads need
+  shared memory, which browsers allow only on cross-origin isolated pages;
+  `coi-sw.js`, a small service worker, makes the page isolated on static
+  hosting (the page reloads once on the first visit). Otherwise the model runs
+  on one thread. In the element scheme, results differ from one thread only by
+  rounding, and are reproducible for a given number of threads. In the nodal
+  scheme they are the same to the last bit for any number of threads.
 - **Not yet included.** Thermodynamics, ocean currents and realistic atmospheric
   forcing will come later.
 
@@ -154,7 +156,7 @@ src/
   app/        user interface (main.js); the model runs in a Web Worker (worker.js)
   model/      initial ice on the mesh; one time step of the Lagrangian model
               (model.js), the sub-step loop (substep.js), threads (pool.js,
-              helper.js); the nodal scheme (nodal.js)
+              helper.js); the nodal scheme (nodal.js, nodalsteps.js)
   geo/        projection, coastline, land mask
   mesh/       initial mesh (generate.js), local remeshing (remesh.js),
               spatial numbering for speed (order.js); for the nodal scheme:

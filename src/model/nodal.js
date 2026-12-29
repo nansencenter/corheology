@@ -26,9 +26,10 @@
 //
 // One time step dt:
 //   1. velocities. With a rheology that has stress: N sub-steps of dt / N, at fixed
-//      places: strain rate of the cells -> stress -> force on the nodes, with a damping of
-//      motion that zigzags from node to node (numerics/cells.js) -> velocities from the
-//      momentum equation (physics/momentum.js). Free drift needs the momentum equation
+//      places (nodalsteps.js): strain rate of the cells -> stress -> force on the nodes,
+//      with a damping of motion that zigzags from node to node (numerics/cells.js) ->
+//      velocities from the momentum equation (physics/momentum.js). They can be shared
+//      between threads (pool.js). Free drift needs the momentum equation
 //      only, once. Velocities of nodes without ice are smoothed out from the ice, as in
 //      the element scheme. The stress then scales with 1 / area, as c and h do, with the
 //      change of area that the divergence gives
@@ -48,7 +49,7 @@
 //      leaves the domain; elsewhere it ridges: a = A with the same volume, so the
 //      ice gets thicker (`ridged` counts the area that is lost in this way)
 
-import { cellOperator, cellStrainRate, cellForce, cellSizes, arrays } from '../numerics/cells.js';
+import { cellOperator, cellStrainRate, cellSizes, which } from '../numerics/cells.js';
 import { coriolis, fillOpenWater, solveVelocity, PHYSICS, MIN_SLAB } from '../physics/momentum.js';
 import { CLOSED, OPEN } from '../mesh/generate.js';
 import { createOutline } from '../mesh/outline.js';
@@ -57,8 +58,14 @@ import { changeNodes } from '../mesh/flips.js';
 import { exchange } from '../mesh/exchange.js';
 import { renode, mix, WATER } from '../mesh/renode.js';
 import { REMESH_DEFAULTS } from '../mesh/remesh.js';
+import { runSubsteps } from './nodalsteps.js';
+import { createStore } from './pool.js';
+import { RHEOLOGIES } from '../rheology/index.js';
 
 const OPEN_WATER_PASSES = 50, MAX_SUBSTEPS = 5000;     // as in the element scheme (model.js)
+// Threads are used only when a step has at least this much work (cells × sub-steps): below
+// it, starting the threads costs more than it saves
+const PARALLEL_WORK = 5e4;
 const PASSES = 4;                                     // renoding: repeated at most so many times
 const FAR = 0.2;                                      // renoding: due when nodes may have moved this far, × h
 const NODE = ['x', 'y', 'u', 'v', 'us', 'vs', 'a', 'V'];   // what is stored per node, besides rstate
@@ -91,6 +98,8 @@ export function createNodalModel(mesh, ice, inside, rheology, opts = {}) {
   let quiet = 0, path = 0;                            // steps until the next renoding, m moved since the last
   let work = null;                                    // arrays for the momentum equation
   let substeps = 1;                                   // sub-steps used in the last step
+  let pool = null, threads = 1;                       // thread pool (pool.js), threads used in the last step
+  let store = createStore();                          // memory for the sub-steps (pool.js)
   const scratch = {};                                 // the rheology's scratch memory (prepare)
 
   function step(dt, forcing, params) {
@@ -157,73 +166,91 @@ export function createNodalModel(mesh, ice, inside, rheology, opts = {}) {
     }
     if (!opts.flow) coriolis(x, y, cor);
     else for (let i = no; i < n; i++) if (mass[i] > 0) [us[i], vs[i]] = opts.flow(x[i], y[i], s.time);
-    const solve = (force, dt) => { if (!opts.flow) solveVelocity({ u: us, v: vs, mass, cor, fixed, ...force }, forcing, dt); };
-    let op = null;                                    // strain rate and force, if there is stress
+    let ice = null;                                   // the cells with ice, if there is stress
     if (s.rheology.noStress) {
       // drag of the new velocity: nodes that the coast stops start from rest every step
-      solve({ rarea: zero, fx: zero, fy: zero, newDrag: true }, dt);
-      u.set(us); v.set(vs); substeps = 1;
-    } else op = runSubsteps(solve, dt, params, mass);
+      if (!opts.flow) solveVelocity({ u: us, v: vs, mass, cor, fixed, rarea: zero, fx: zero, fy: zero, newDrag: true }, forcing, dt);
+      u.set(us); v.set(vs); substeps = threads = 1;
+    } else ice = withStress(dt, forcing, params, mass, cor);
     // ice stops at the coast before its velocity spreads into the open water
     for (let i = no; i < n; i++) if (mass[i] > 0) meets(i, dt);
-    if (op) scaleStress(op, dt);
+    if (ice) scaleStress(ice, dt);
     // nodes on the open boundary get a velocity too, although they do not move
     fillOpenWater(u, v, mass, fixed, s.mesh.nb, OPEN_WATER_PASSES, tmp);
     for (let i = 0; i < n; i++) if (mass[i] === 0) { us[i] = u[i]; vs[i] = v[i]; }
   }
 
-  // 1. sub-steps with stress: new stress and damage, the velocities us, vs and their mean u, v.
-  // Returns the operator (cells.js)
-  function runSubsteps(solve, dt, params, mass) {
-    const { x, y, u, v, us, vs, c, h: thick, mesh, rstate: state, rheology: rh } = s, n = x.length;
-    const [exx, eyy, exy, sxx, syy, sxy, hm, stiff, fx, fy, rarea] = arrays(11, n);
+  // 1. sub-steps with stress (nodalsteps.js): new stress and damage, the velocities us, vs and their
+  // mean u, v of the nodes with ice. The sub-steps work on copies, for these nodes only, one after the
+  // other: their arrays are shorter, and threads can share them. Returns the numbers of these nodes,
+  // `cells`, and the strain rate and force of their cells as sums over neighbours, `op` (cells.js)
+  function withStress(dt, forcing, params, mass, cor) {
+    const { x, y, u, v, us, vs, mesh, rstate, rheology: rh } = s, cells = which(x.length, i => mass[i] > 0), m = cells.length;
+    // the helpers find the rheology by its id
+    const canShare = !!pool && !pool.broken && RHEOLOGIES.find(r => r.id === rh.id) === rh;
+    store.clear(canShare);
+    const F = (n = m) => store.take(Float64Array, n);
+    const pick = a => { const to = F(); for (let k = 0; k < m; k++) to[k] = a[cells[k]]; return to; };
+    const { size, alt } = cellSizes(x, y, mesh), state = Object.fromEntries(Object.entries(rstate).map(([name, a]) => [name, pick(a)]));
+    const rarea = F(), hm = F(), stiff = F();
     // slab thickness of the lightest node that the stress of a cell moves: the limit for the
     // sub-steps of the rheology depends on it (see model.js)
     const slab = i => Math.max(MIN_SLAB, mass[i] / PHYSICS.rhoIce), { start, list } = mesh.nb;
-    for (let i = no; i < n; i++) {
-      hm[i] = slab(i);
-      for (let q = start[i]; q < start[i + 1]; q++) if (mass[list[q]] > 0) hm[i] = Math.min(hm[i], slab(list[q]));
+    for (let k = 0; k < m; k++) {
+      const i = cells[k];
+      rarea[k] = 1 / mesh.area[i]; hm[k] = slab(i);
+      for (let q = start[i]; q < start[i + 1]; q++) if (mass[list[q]] > 0) hm[k] = Math.min(hm[k], slab(list[q]));
     }
-    const ctx = { ne: n, dt, dx: h, res, p: params, state, work: scratch, c, h: thick, hm, area: mesh.area,
-      ...cellSizes(x, y, mesh), exx, eyy, exy, sxx, syy, sxy };
-    substeps = rh.substeps ? Math.min(MAX_SUBSTEPS, Math.max(1, Math.ceil(rh.substeps(ctx)))) : 1;
-    if (rh.prepare) rh.prepare(ctx);                  // terms that stay fixed during the sub-steps
-    ctx.dt = dt / substeps;
+    const job = {
+      nodal: true, K: 1, params, forcing, dt, dx: h, res, rheologyId: rh.id, given: !!opts.flow,
+      c: pick(s.c), h: pick(s.h), area: pick(mesh.area), size: pick(size), state,
+      us: pick(us), vs: pick(vs), u: F(), v: F(), sum: F(4 * m),
+      mass: pick(mass), rarea, cor: pick(cor), fixed: store.take(Uint8Array, m),
+      exx: F(), eyy: F(), exy: F(), sxx: F(), syy: F(), sxy: F(),
+    };
+    const ctx = { ...job, ne: m, p: params, work: scratch, hm, alt: pick(alt) };
+    substeps = job.nsub = rh.substeps ? Math.min(MAX_SUBSTEPS, Math.max(1, Math.ceil(rh.substeps(ctx)))) : 1;
     if (damping > 0 && rh.stiffness) {
+      if (rh.prepare) rh.prepare(ctx);
       rh.stiffness(ctx, stiff);
       // the displacement is the sum of the velocities so far, times the sub-step
-      for (let i = 0; i < n; i++) stiff[i] *= damping * ctx.dt;
+      for (let k = 0; k < m; k++) stiff[k] *= damping * (dt / substeps);
     }
-    for (let i = 0; i < n; i++) rarea[i] = 1 / mesh.area[i];
-    const op = operator(stiff), sum = new Float64Array(4 * n), force = { fx, fy, rarea, newDrag: substeps === 1 };
-    u.fill(0); v.fill(0);
-    for (let k = 0; k < substeps; k++) {
-      // the displacement does not include the first velocity: it is still that of the last step
-      cellStrainRate(op, us, vs, exx, eyy, exy, k > 0 ? sum : null);
-      rh.stress(ctx);
-      cellForce(op, sxx, syy, sxy, u, v, sum, fx, fy);
-      solve(force, ctx.dt);
-      for (let i = no; i < n; i++) { u[i] += us[i]; v[i] += vs[i]; }
+    const op = job.op = operator(job.h, stiff, cells, store.take);
+    threads = canShare && m * substeps >= PARALLEL_WORK ? pool.K : 1;
+    try {
+      if (threads > 1) pool.run(job, rh, scratch); else runSubsteps(job, 0, rh, scratch);
+    } catch (err) {
+      store = createStore();                          // a helper may still write into the old one
+      throw err;
     }
-    for (let i = no; i < n; i++) { u[i] /= substeps; v[i] /= substeps; }
-    return op;
+    for (let k = 0; k < m; k++) {
+      const i = cells[k];
+      us[i] = job.us[k]; vs[i] = job.vs[k];
+      u[i] = (job.u[k] + us[i]) / substeps; v[i] = (job.v[k] + vs[i]) / substeps;
+    }
+    for (const name of Object.keys(rstate)) for (let k = 0; k < m; k++) rstate[name][cells[k]] = state[name][k];
+    return { cells, op };
   }
 
-  // Strain rate and force as sums over neighbours, with the nodes where they are now (cells.js).
-  // stiff: for the damping, if there is any
-  function operator(stiff) {
-    const water = Uint8Array.from(s.a, (ice, i) => (i < no ? outline.type[i] === OPEN : !(ice > 0)));
-    return cellOperator(s.x, s.y, s.mesh, no, water, s.h, stiff);
+  // Strain rate and force as sums over neighbours, with the nodes where they are now: see
+  // cellOperator in cells.js, also for the arguments. Without them: all cells, no damping
+  function operator(thick = s.h, stiff, cells, make) {
+    const { x, y, a, mesh } = s, water = new Uint8Array(x.length);
+    for (let i = 0; i < water.length; i++) if (i < no ? outline.type[i] === OPEN : !(a[i] > 0)) water[i] = 1;
+    return cellOperator(x, y, mesh, no, water, thick, stiff, cells, make);
   }
 
   // 1. where the ice opens or closes in this step, the stress scales with the old / the new area,
   // as c and h do (as in the neXtSIM code)
-  function scaleStress(op, dt) {
-    const { u, v, rstate: { sxx, syy, sxy } } = s, F = () => new Float64Array(u.length), exx = F(), eyy = F();
+  function scaleStress({ cells, op }, dt) {
+    const { u, v, rstate: { sxx, syy, sxy } } = s, m = cells.length;
     if (!sxx || !syy || !sxy) return;
-    cellStrainRate(op, u, v, exx, eyy, F());
-    for (let i = no; i < u.length; i++) {
-      const r = 1 / Math.max(0.5, 1 + dt * (exx[i] + eyy[i]));
+    const [U, V, exx, eyy, exy] = Array.from({ length: 5 }, () => store.take(Float64Array, m));
+    for (let k = 0; k < m; k++) { U[k] = u[cells[k]]; V[k] = v[cells[k]]; }
+    cellStrainRate(op, U, V, exx, eyy, exy);
+    for (let k = 0; k < m; k++) {
+      const i = cells[k], r = 1 / Math.max(0.5, 1 + dt * (exx[k] + eyy[k]));
       sxx[i] *= r; syy[i] *= r; sxy[i] *= r;
     }
   }
@@ -315,7 +342,8 @@ export function createNodalModel(mesh, ice, inside, rheology, opts = {}) {
     s.rheology = r;
     s.rstate = r.createState(s.x.length, params);
   }
-  function setPool() {}                               // one thread only, so far
+  // Use a thread pool (pool.js) for the sub-steps, or none (null)
+  function setPool(p) { pool = p; }
 
   // For display: the polygons of the cells (see cellPolygons), and per node, like c and h,
   // the fields of the element scheme (see model.js): div, shear, sN, tau, and damage d if the
@@ -344,7 +372,7 @@ export function createNodalModel(mesh, ice, inside, rheology, opts = {}) {
     }
     return {
       time: s.time, area, volume, hmax, vmax, vmean: vsum / n, exported: s.exported, ridged: s.ridged,
-      nodes: n, triangles: s.tri.length / 3, res, substeps, threads: 1, renoding: { ...s.renoding },
+      nodes: n, triangles: s.tri.length / 3, res, substeps, threads, renoding: { ...s.renoding },
     };
   }
 

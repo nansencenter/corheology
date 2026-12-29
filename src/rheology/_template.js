@@ -112,9 +112,9 @@ export default {
   //                two cells. There is no c, h, area, size or work here
   //   cellDamage   does the rest, for the cells: all but the stress in the state belongs to them. ctx.sxx,
   //                ctx.syy and ctx.sxy are the mean stress of their edges. Writes into ctx.keep the part of the
-  //                stress that is left (1: all of it); an edge keeps the mean part of its two cells. If a larger
-  //                part of the mean stress ½(σ11 + σ22) is left, writes the difference into ctx.held (it is 0
-  //                at the start of each step)
+  //                stress that is left (1: all of it); an edge keeps the mean part of its two cells. A
+  //                pressure that the ice keeps or gains on top of that goes into ctx.held, as a mean stress in Pa
+  //                (negative: pressure; 0 at the start of each step, and where ctx.keep is 1)
   // ice: { stiffness: true },
   // edgeStress(ctx) {},
   // cellDamage(ctx) {},

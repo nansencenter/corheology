@@ -101,15 +101,15 @@ function alike(a, b) {
 
 // The floe on a regular mesh that is turned in six ways. A line of the mesh then lies 32 to 47 degrees from the pressure
 const turns = [2, 5, 8, 11, 14, 17], done = {};
-function turned(create, keepPressure) {
-  const params = { ...p, keepPressure }, points = regular();
-  return done[create.name + keepPressure] ??= turns.map(turn => squeeze(create, floe(points, turn), undefined, params));
+function turned(create, gamma) {
+  const params = { ...p, gamma }, points = regular();
+  return done[create.name + gamma] ??= turns.map(turn => squeeze(create, floe(points, turn), undefined, params));
 }
 
 test('turning a regular mesh turns the fractures of the element scheme, but not those of the nodal scheme', t => {
   const theory = 2 * p.cref * Math.sqrt(p.lref / (0.65 * h)) / (1 - p.mu);   // load on the Mohr–Coulomb envelope when squeezed from two sides only
   const [e, n] = [createModel, createNodalModel].map(create => {
-    const runs = turned(create, 0), dir = runs.map(direction), a = mean(turns), b = mean(dir);
+    const runs = turned(create, p.gamma), dir = runs.map(direction), a = mean(turns), b = mean(dir);
     return { runs, dir, slope: turns.reduce((s, x, k) => s + (x - a) * (dir[k] - b), 0) / turns.reduce((s, x) => s + (x - a) ** 2, 0) };
   });
   t.diagnostic(`mesh turned by ${turns.join(', ')} degrees: fractures at ${[n, e].map(q => q.dir.map(v => v.toFixed(0)).join(' ')).join(' degrees from the pressure; elements ')}`);
@@ -120,12 +120,13 @@ test('turning a regular mesh turns the fractures of the element scheme, but not 
   assert.ok(e.slope > 0.4, `elements: ${e.slope}. They break along the triangles, and the test must be able to see that`);
 });
 
-test('fractures cross at a smaller angle when ice that breaks keeps its pressure, in both schemes', t => {
-  // In theory, for even ice: 42 and 35 degrees from the pressure (see rheology/bbm.js)
+test('fractures cross at a smaller angle when ice that breaks releases only shear stress (γ = 0), in both schemes', t => {
+  // In theory, for even ice: 42 and 35 degrees from the pressure (see rheology/bbm.js). With γ > 0, no clear
+  // fractures form in this floe: the damage stays spread out
   for (const [name, create] of [['nodes', createNodalModel], ['elements', createModel]]) {
-    const [now, kept] = [0, 1].map(keepPressure => mean(turned(create, keepPressure).map(direction)));
-    t.diagnostic(`${name}: fractures at ${kept.toFixed(1)} degrees from the pressure, against ${now.toFixed(1)}`);
-    assert.ok(kept > 30 && kept < 36 && now - kept > 3.5, `${name}: ${kept} and ${now} degrees from the pressure`);
+    const [zero, shear] = [-90, 0].map(gamma => mean(turned(create, gamma).map(direction)));
+    t.diagnostic(`${name}: fractures at ${shear.toFixed(1)} degrees from the pressure, against ${zero.toFixed(1)}`);
+    assert.ok(shear > 30 && shear < 36 && zero - shear > 3.5, `${name}: ${shear} and ${zero} degrees from the pressure`);
   }
 });
 

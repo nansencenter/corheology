@@ -47,12 +47,15 @@ on a static host.
      as Ólason et al., 2026); the ridging threshold uses the
      effective thickness; ice in lower concentration heals more slowly; and
      there is no stress where the concentration is 10% or less. Ice that breaks
-     loses pressure along with shear stress, as in neXtSIM. With the option
-     "Keep the pressure when ice breaks" (off by default), ice under pressure
-     loses only shear stress, as with γ = 0 in Plante and Tremblay (2021), The
-     Cryosphere, 15, 5623–5638, doi:10.5194/tc-15-5623-2021. Fractures then
-     cross at smaller angles, on the Arctic at about 60° instead of 78°. The
-     ice also becomes stronger: it drifts about 10% slower and ridges less. Without
+     loses pressure along with shear stress, as in neXtSIM: the stress moves
+     towards zero. The parameter γ changes this direction, as in Plante and
+     Tremblay (2021), The Cryosphere, 15, 5623–5638,
+     doi:10.5194/tc-15-5623-2021. At −90° (default) the stress always moves towards
+     zero; at 0°, ice under pressure loses only shear stress; above 0° its
+     pressure rises, and broken ice widens. The larger γ, the smaller the
+     angle at which fractures cross: in squeezed floes 74° at −90°, 68° at 0° and
+     53° at 54°; on the Arctic 78° at −90° and about 60° from 0° on. The ice also
+     becomes stronger: at 0° it drifts about 10% slower and ridges less. Without
      thermodynamics, the healing time is a constant (5 days by default). Stiff
      rheologies are stepped with sub-steps: for BBM 200 per time step by
      default, or (setting 0) automatically, short

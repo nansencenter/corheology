@@ -13,10 +13,10 @@
 //     [wait for all threads]
 //
 // Where the stress is too high, the damage of a cell grows, and its stress falls by a factor, `keep`.
-// The stress of an edge falls by the mean factor of its two cells. Of the mean stress ½(σ11 + σ22), more may
-// be left: by `held`, again the mean of the two cells. A rheology without damage in the cells (without
-// `cellDamage`, see rheology/_template.js) skips the second and the third part; all its memory belongs to
-// the edges.
+// The stress of an edge falls by the mean factor of its two cells. Then `held`, a mean stress in Pa (negative: pressure),
+// is added, again the mean of the two cells: the pressure that breaking ice keeps or gains.
+// A rheology without damage in the cells (without `cellDamage`, see rheology/_template.js) skips the second
+// and the third part; all its memory belongs to the edges.
 //
 // Only nodes with ice take part. They are numbered 0, 1, … in the order of the model, along
 // a space-filling curve (mesh/order.js), and the edges in the order of their first cell. So a range
@@ -37,7 +37,7 @@
 //   state                the memory of the rheology that belongs to the edges
 //   sxx, syy, sxy        stress of the edges
 //   damage               the memory of the rheology that belongs to the cells; null if there is none
-//   ice, keep, held      per cell: see `ice` in rheology/_template.js, and the two factors of above
+//   ice, keep, held      per cell: see `ice` in rheology/_template.js, and the two numbers of above
 //   params, forcing, dx, res, dt (full step), nsub (number of sub-steps), rheologyId
 //   given                true if the velocities are given and stay as they are (for tests)
 //   ctl                  K > 1: barrier (substep.js)
@@ -124,7 +124,7 @@ export function relieve({ pair }, keep, held, sxx, syy, sxy, from, to) {
   for (let e = from; e < to; e++) {
     const i = pair[2 * e], j = pair[2 * e + 1], f = 0.5 * (keep[i] + keep[j]);
     if (f === 1) continue;                            // all of it, as in most places
-    const back = 0.5 * (held[i] + held[j]) * 0.5 * (sxx[e] + syy[e]);
+    const back = 0.5 * (held[i] + held[j]);
     sxx[e] = f * sxx[e] + back; syy[e] = f * syy[e] + back; sxy[e] *= f;
   }
 }

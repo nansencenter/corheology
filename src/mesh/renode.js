@@ -48,7 +48,8 @@ export function mix(to, i, a, from, j, da) {
 // s: nodes { x, y, u, v, us, vs, a, V, rstate } (a ice area, V ice volume; see
 // model/nodal.js), m: their triangulation (voronoi.js), outline: see outline.js.
 // Returns null if there is nothing to do, or the new nodes and triangulation
-//   { x, y, u, v, us, vs, a, V, rstate, mesh, inserted, removed }
+//   { x, y, u, v, us, vs, a, V, rstate, mesh, old, inserted, removed }
+// old: the number that each node had before; −1 for a new one
 export function renode(s, m, outline, opts = {}) {
   const { minEdge, maxEdge } = { ...REMESH_DEFAULTS, ...opts };
   const { x, y, a, V } = s, { tri, twin, nb, area } = m, { no, h } = outline, n = x.length;
@@ -88,12 +89,13 @@ export function renode(s, m, outline, opts = {}) {
   const old = [], number = new Int32Array(n).fill(-1);     // old[new number], number[old number]
   for (let i = 0; i < n; i++) if (!gone[i]) { number[i] = old.length; old.push(i); }
   const kept = old.length, F = f => Float64Array.from({ length: kept + added.length }, f);
+  for (const _ of added) old.push(-1);
   const stay = (arr, f) => F((_, i) => (i < kept ? arr[old[i]] : f(added[i - kept])));
   const mean = arr => stay(arr, q => (arr[q.i] + arr[q.j]) / 2);
   const r = { x: mean(x), y: mean(y), u: mean(s.u), v: mean(s.v), us: mean(s.us), vs: mean(s.vs),
     a: stay(a, () => 0), V: stay(V, () => 0),
     rstate: Object.fromEntries(Object.entries(s.rstate).map(([k, arr]) => [k, stay(arr, () => 0)])),
-    inserted: added.length, removed: sites.length - added.length };
+    old, inserted: added.length, removed: sites.length - added.length };
   r.mesh = triangulate(r.x, r.y, outline, changeNodes(m, x, y, number, added.map(q => q.e)));
 
   // move fraction f of the ice of node i (new number) to node k

@@ -107,40 +107,42 @@ on a static host.
   the ice neither opens nor closes; neighbouring cells then exchange ice, so
   that compact ice stays compact. This smooths concentration and thickness a
   little: over 0.8 cell widths after 500% shear, against 0.6 in the element
-  scheme. The strain rate of a node is the mean over its cell, that is, over
-  the triangles around it. Triangles that touch open water are left out,
-  because no velocity is solved there. Stress and damage belong to the cells
-  too. The forces of the stress on the nodes are the exact counterpart of the
-  strain rate, so that the scheme neither makes nor loses energy. For both, the
-  cells next to the coast reach up to it: ice can lean on the coast across the
-  strip of open water. Stress and damage move with their node; the exchange of
-  ice between cells leaves them out, because it would blur narrow fractures.
-  Where nodes zigzag, the triangles deform, but the mean over a cell hardly
-  shows it, and BBM would not resist. So there is a damping: a triangle that
-  deforms otherwise than its cell is held back with a fraction of the ice's
-  elastic stiffness, as proposed by Puso and Solberg (2006), Int. J. Numer.
-  Meth. Engng, 67, 841–867, doi:10.1002/nme.1651. The Numerics tab sets the
-  fraction, 0.3 by default. Ice in a closed box then holds against a wind of 10
-  m/s, as in the element scheme; without damping, 3% of its area ridges in a
-  day. After a day of that wind on the Arctic at 20 km, mean drift and damage
-  are within 3% of the element scheme's, and 12% less ice has ridged. Fractures
-  depend less on the mesh: when a floe is squeezed until it breaks, turning a
-  regular mesh does not turn the fractures, while in the element scheme they
-  turn by about 0.7° per degree; and the same ice breaks in nearly the same
-  places on different nodes. But in this test they come out almost three times
-  as wide: a cell covers twice the area of a triangle, and the damping spreads
-  the damage.
+  scheme. The strain rate belongs to the edges between neighbouring nodes: an
+  edge takes the mean over the two triangles beside it, as proposed by Liu et
+  al. (2009), J. Sound Vib., 320, 1100–1130, doi:10.1016/j.jsv.2008.08.027.
+  Triangles that touch open water are left out, because no velocity is solved
+  there. The stress belongs to the edges too, and the damage to the cells: an
+  edge has the mean stiffness of its two cells, and a cell is damaged by the
+  mean stress of its edges. In the cells, the stress would miss part of the
+  motion: where nodes zigzag, the triangles deform, but the mean over a cell
+  hardly shows it, and BBM would not resist. In a closed box, 3% of the ice
+  area would then ridge in a day of wind of 10 m/s. With the stress on the
+  edges this ice holds, as in the element scheme. The forces of the stress on
+  the nodes are the exact counterpart of the strain rate, so that the scheme
+  neither makes nor loses energy. Ice can lean on the coast across the strip
+  of open water. An edge keeps its stress as long as its two nodes are
+  neighbours; a new one starts with the mean stress of its cells. Damage moves
+  with its node; the exchange of ice between cells leaves it out, because it
+  would blur narrow fractures. After a day of the same wind on the Arctic at 20
+  km, mean drift and damage are within 2% of the element scheme's, and 10% less
+  ice has ridged. Fractures depend less on the mesh: when a floe is squeezed
+  until it breaks, turning a regular mesh does not turn the fractures, while in
+  the element scheme they turn by about 0.7° per degree; and the same ice
+  breaks in nearly the same places on different nodes. But the fractures are
+  wider, partly because a cell covers twice the area of a triangle: on the
+  Arctic at 10 km, the bands of damage are about 30 km wide, against 20 km in
+  the element scheme.
 - **Threads.** The sub-steps (strain rate, stress, forces, velocities) can
   be shared between threads, each taking a compact patch of the mesh; set the
-  number in the Numerics tab (default 2). At 10 km, BBM runs 1.8× faster on
-  2 threads and 3× on 4 than on one, and 1.7× and 2.8× in the nodal scheme,
-  which takes about two thirds of the time of the element scheme. Threads need
-  shared memory, which browsers allow only on cross-origin isolated pages;
-  `coi-sw.js`, a small service worker, makes the page isolated on static
-  hosting (the page reloads once on the first visit). Otherwise the model runs
-  on one thread. In the element scheme, results differ from one thread only by
-  rounding, and are reproducible for a given number of threads. In the nodal
-  scheme they are the same to the last bit for any number of threads.
+  number in the Numerics tab (default 2). At 10 km, BBM runs 1.9× faster on
+  2 threads and 3× on 4 than on one. The nodal scheme takes about 10% longer
+  than the element scheme. Threads need shared memory, which browsers allow
+  only on cross-origin isolated pages; `coi-sw.js`, a small service worker,
+  makes the page isolated on static hosting (the page reloads once on the first
+  visit). Otherwise the model runs on one thread. In the element scheme,
+  results differ from one thread only by rounding, and are reproducible for a
+  given number of threads. In the nodal scheme they are the same to the last
+  bit for any number of threads.
 - **Not yet included.** Thermodynamics, ocean currents and realistic atmospheric
   forcing will come later.
 
@@ -164,8 +166,8 @@ src/
               changes of their triangulation (flips.js), exchange of ice between
               the cells (exchange.js), adding and removing nodes (renode.js)
   numerics/   discretisation on triangles (fem.js), time stepping; for the
-              nodal scheme: strain rate, forces and damping on the nodes
-              (cells.js)
+              nodal scheme: strain rate, stress and forces on the edges
+              between neighbouring nodes (edges.js)
   physics/    momentum equation, wind, water drag, Coriolis
   rheology/   one file per rheology, plus a registry (index.js)
               and a commented template (_template.js)
@@ -224,13 +226,14 @@ Add a new rheology as one file in `src/rheology/`, starting from
 `src/rheology/_template.js`, add one line to `src/rheology/index.js`, and open
 a pull request. A rheology turns strain rate (and its own memory, such as
 damage) into stress; it does not need to know about the mesh or the
-boundaries. It serves both schemes: with ice on the nodes, the cells take the
-place of the triangles, and an elastic rheology also gives its stiffness, for
-the damping (see `stiffness` in the template). A stiff rheology can ask for
-sub-steps (see `substeps`). The model may run a rheology on several threads at
-once, each on its own range of triangles, so treat each triangle on its own and
-keep all memory in the state or `ctx.work`. Rheologies listed in `index.js` can
-use threads; others run on one thread. Run `node --test tests/` before submitting.
+boundaries. It serves both schemes: with ice on the nodes, the edges between
+them take the place of the triangles. A rheology with damage should then keep it
+in the cells (see `edgeStress` and `cellDamage` in the template). A stiff
+rheology can ask for sub-steps (see `substeps`). The model may run a rheology on
+several threads at once, each on its own range of triangles, so treat each
+triangle on its own and keep all memory in the state or `ctx.work`. Rheologies
+listed in `index.js` can use threads; others run on one thread. Run
+`node --test tests/` before submitting.
 The same checks run automatically on every pull request (GitHub Actions), and
 the pull request form asks for a short description, the paper the equations
 come from, and a screenshot with a Copy link of the settings.

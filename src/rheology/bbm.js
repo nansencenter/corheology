@@ -58,8 +58,8 @@
 //
 // Healing (2022, Eq. 32), as in the neXtSIM code: ḋ = −e^(−C(1−A)) / t_h, so
 // ice in lower concentration heals more slowly; t_h = k_th / ΔT. The model has
-// no thermodynamics yet, so t_h is a parameter (15 days, neXtSIM's operational
-// value at ΔT = 20 K). Applied every sub-step, after damage, as
+// no thermodynamics yet, so t_h is a parameter (neXtSIM's operational value is
+// 15 days at ΔT = 20 K). Applied every sub-step, after damage, as
 // d ← max(0, d − Δt e^(−C(1−A)) / t_h).
 //
 // The stress equation is explicit in the strain rate, so it is stepped with
@@ -69,10 +69,31 @@
 // thickness h, and the node mass per unit area is the slab mass ρ h_m, with
 // h_m the lightest of the element's nodes (ctx.hm; see model.js). Squeezed
 // triangles, and ice next to much thinner ice, get more sub-steps.
+//
+// Nodal scheme (model/nodal.js). There the stress belongs to the edges between neighbouring
+// cells, and the damage to the cells. The equations are the same, but in two parts: the stress of an
+// edge changes with the mean of E and of Pmax of its two cells (edgeStress); the damage of a cell grows
+// where the mean stress of its edges is outside the envelope (cellDamage).
 
 import { PHYSICS } from '../physics/momentum.js';
 
 const MIN_C = 0.1;            // no stress and no damage at or below this concentration
+
+// The equations for one element, or for one edge or cell of the nodal scheme.
+
+// (42): the part λ / (λ + Δt (1 + P)) of the stress that is left after a sub-step. q = E / Y; sN is σN before it
+function left(q, sN, Pmax, dt, lambda0, am1) {
+  const lambda = lambda0 * (am1 === 4 ? (q * q) * (q * q) : Math.pow(q, am1));   // α = 5: without Math.pow
+  const P = sN < -Pmax ? Pmax / sN : (sN < 0 ? -1 : 0);
+  return lambda / (lambda + dt * (1 + P));
+}
+
+// (45): d_crit of the stress s1, s2, s3 = σ11, σ22, σ12. It is in (0, 1) exactly when the stress is
+// outside the envelope, that is, when τ > c − μ σN or σN < −N
+function critical(s1, s2, s3, coh, mu, Nmax) {
+  const sN = 0.5 * (s1 + s2), half = 0.5 * (s1 - s2), tau = Math.sqrt(half * half + s3 * s3);
+  return sN < -Nmax ? -Nmax / sN : (tau > coh - mu * sN ? coh / (tau + mu * sN) : 1);
+}
 
 export default {
   id: 'bbm',
@@ -127,7 +148,7 @@ export default {
   // Once per model step: the terms that do not change between sub-steps.
   // ctx.work is scratch memory kept by the model between steps (never
   // remeshed); arrays there may be longer than ne.
-  prepare({ ne, h, c, p, work }) {
+  prepare({ ne, h, c, p, work, state, ice }) {
     if (!work.conc || work.conc.length < ne) {
       work.conc = new Float64Array(ne); work.Pmax = new Float64Array(ne);
     }
@@ -138,12 +159,8 @@ export default {
         conc[e] = Math.exp(-p.C * (1 - A));                       // e^(−C(1−A))
         Pmax[e] = p.Pstar * Math.pow(h[e], p.n) * conc[e];        // effective thickness, h0 = 1 m
       } else conc[e] = Pmax[e] = 0;                               // (nearly) open water: no stress
+      if (ice) { ice.q[e] = (1 - state.d[e]) * conc[e]; ice.Pmax[e] = Pmax[e]; }
     }
-  },
-
-  // E at the start of the step, for the damping of the nodal scheme (after prepare)
-  stiffness({ ne, p, state, work }, out) {
-    for (let e = 0; e < ne; e++) out[e] = p.Y * (1 - state.d[e]) * work.conc[e];
   },
 
   stress(ctx) {
@@ -152,7 +169,6 @@ export default {
     const { conc, Pmax } = work;
     const out1 = ctx.sxx, out2 = ctx.syy, out3 = ctx.sxy;
     const nu = p.nu, mu = p.mu, Y = p.Y, lambda0 = p.lambda0, am1 = p.alpha - 1;
-    const pow4 = am1 === 4;                                 // α = 5: (·)^4 without Math.pow
     const f = 1 / (1 - nu * nu);
     const scale = Math.sqrt(p.lref / res);                 // size effect, R = √(mean triangle area)
     const coh = p.cref * scale, Nmax = p.Nref * scale;     // cohesion, compressive limit, Pa
@@ -168,11 +184,8 @@ export default {
       let de = d[e];
       const q = (1 - de) * cf;
       const E = Y * q;
-      const lambda = lambda0 * (pow4 ? (q * q) * (q * q) : Math.pow(q, am1));
       let s1 = sxx[e], s2 = syy[e], s3 = sxy[e];
-      const sN = 0.5 * (s1 + s2), pm = Pmax[e];
-      const P = sN < -pm ? pm / sN : (sN < 0 ? -1 : 0);
-      const r = lambda / (lambda + dt * (1 + P));
+      const r = left(q, 0.5 * (s1 + s2), Pmax[e], dt, lambda0, am1);
       const k = dt * E * f;
       const e1 = exx[e], e2 = eyy[e];
       s1 = r * (k * (e1 + nu * e2) + s1);
@@ -180,10 +193,7 @@ export default {
       s3 = r * (k * (1 - nu) * exy[e] + s3);
 
       // damage: move σ' towards the envelope (onto it with slowDamage = 0)
-      const sN1 = 0.5 * (s1 + s2), half = 0.5 * (s1 - s2);
-      const tau = Math.sqrt(half * half + s3 * s3);
-      // d_crit = c / (τ + μ σN) is in (0, 1) exactly when τ > c − μ σN
-      const dcrit = sN1 < -Nmax ? -Nmax / sN1 : (tau > coh - mu * sN1 ? coh / (tau + mu * sN1) : 1);
+      const dcrit = critical(s1, s2, s3, coh, mu, Nmax);
       if (dcrit > 0 && dcrit < 1) {
         // Δt / t_d (≤ 1 for safety; the sub-steps keep it well below)
         const w = slow ? Math.min(1, dt * Math.sqrt(E * shear) / size[e]) : 1;
@@ -195,6 +205,39 @@ export default {
       if (de > 0) { de -= healStep * cf; if (de < 0) de = 0; }
       d[e] = de; sxx[e] = s1; syy[e] = s2; sxy[e] = s3;
       out1[e] = s1; out2[e] = s2; out3[e] = s3;
+    }
+  },
+
+  // Nodal scheme (see _template.js). What the stress of an edge depends on in its cells: q = E / Y, which
+  // changes with the damage, and Pmax
+  ice: { q: true, Pmax: false },
+
+  edgeStress({ ne, exx, eyy, exy, dt, p, ice: { q, Pmax }, state: { sxx, syy, sxy } }) {
+    const { nu, lambda0 } = p, am1 = p.alpha - 1, f = dt * p.Y / (1 - nu * nu);
+    for (let e = 0; e < ne; e++) {
+      const s1 = sxx[e], s2 = syy[e], e1 = exx[e], e2 = eyy[e], k = f * q[e];
+      const r = q[e] > 0 ? left(q[e], 0.5 * (s1 + s2), Pmax[e], dt, lambda0, am1) : 0;
+      sxx[e] = r * (k * (e1 + nu * e2) + s1);
+      syy[e] = r * (k * (nu * e1 + e2) + s2);
+      sxy[e] = r * (k * (1 - nu) * exy[e] + sxy[e]);
+    }
+  },
+
+  cellDamage({ ne, dt, res, size, p, sxx, syy, sxy, keep, state: { d }, work: { conc }, ice: { q } }) {
+    const { mu } = p, scale = Math.sqrt(p.lref / res), coh = p.cref * scale, Nmax = p.Nref * scale;
+    const healStep = dt / (p.heal * 86400), slow = !!p.slowDamage, shear = p.Y / (2 * (1 + p.nu) * PHYSICS.rhoIce);
+    for (let e = 0; e < ne; e++) {
+      const cf = conc[e], dcrit = critical(sxx[e], syy[e], sxy[e], coh, mu, Nmax);
+      let de = d[e];
+      keep[e] = 1;
+      if (cf === 0) de = 0;
+      else if (dcrit > 0 && dcrit < 1) {
+        const w = slow ? Math.min(1, dt * Math.sqrt(q[e] * shear) / size[e]) : 1;
+        de += (1 - dcrit) * (1 - de) * w;
+        keep[e] = 1 - (1 - dcrit) * w;
+      }
+      if (de > 0) { de -= healStep * cf; if (de < 0) de = 0; }
+      d[e] = de; q[e] = (1 - de) * cf;
     }
   },
 };

@@ -1,4 +1,4 @@
-// Stress, damage and damping on the nodes: the nodal scheme (src/model/nodal.js) with BBM.
+// Stress at the edges and damage in the cells: the nodal scheme (src/model/nodal.js) with BBM.
 // Run with: node --test tests/
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -6,18 +6,17 @@ import { readFileSync } from 'node:fs';
 import { makeGrid } from '../src/geo/grid.js';
 import { makeThickness } from '../src/geo/field.js';
 import { buildDomain } from '../src/geo/domain.js';
-import { generateMesh } from '../src/mesh/generate.js';
+import { generateMesh, OPEN } from '../src/mesh/generate.js';
 import { initialIce } from '../src/model/init.js';
 import { createModel } from '../src/model/model.js';
 import { createNodalModel } from '../src/model/nodal.js';
-import { cellOperator, cellStrainRate, cellForce } from '../src/numerics/cells.js';
-import { PHYSICS } from '../src/physics/momentum.js';
+import { edgeOperator, edgeStrainRate, edgeMean, cellMean, which } from '../src/numerics/edges.js';
 import { byId, paramValues } from '../src/rheology/index.js';
 
 const bbm = byId('bbm'), p = paramValues(bbm), h = 20e3, L = 20 * h, dt = 900;
 const wind = (windSpeed, windDir) => ({ windSpeed, windDir, Ca: 2.125e-3, Cw: 6.1625e-3, turn: 20 });
 // a square of compact ice, 1 m thick, with a coast all around; or open water on the right
-const box = right => generateMesh({ rings: [{ pts: [[0, 0], [L, 0], [L, L], [0, L]], type: ['closed', right, 'closed', 'closed'], sharp: true }] }, { h });
+const box = (right, L = 20 * h) => generateMesh({ rings: [{ pts: [[0, 0], [L, 0], [L, L], [0, L]], type: ['closed', right, 'closed', 'closed'], sharp: true }] }, { h });
 const full = (mesh, c = 1, thick = () => 1) => {
   const { x, tri } = mesh, ne = tri.length / 3;
   return { c: new Float64Array(ne).fill(c), h: Float64Array.from({ length: ne }, (_, e) => c * thick((x[tri[3 * e]] + x[tri[3 * e + 1]] + x[tri[3 * e + 2]]) / 3)) };
@@ -39,9 +38,13 @@ function check(m, s0) {
 }
 
 test('in a uniform flow, every cell follows the rheology like a single piece of ice', t => {
-  const mesh = box('closed'), pp = { ...p, slowDamage: 0 };  // without the time scale of damage, which depends on the cell
-  for (const [name, [ux, uy, vx, vy]] of [['shear and closing', [-1e-7, 5e-7, 0, -5e-8]], ['opening, with rotation', [2e-8, -4e-7, 3e-7, 1e-8]]]) {
-    const m = model(createNodalModel, mesh, { params: pp, flow: (x, y) => [ux * (x - L / 2) + uy * (y - L / 2), vx * (x - L / 2) + vy * (y - L / 2)] });
+  // Far from the coast: a cell with other stress changes those around it a little, through the edges that they share.
+  // Without the time scale of damage, which depends on the size of the cell
+  const mid = 0.75 * L, mesh = box('closed', 2 * mid), pp = { ...p, slowDamage: 0 };
+  const whole = { ...bbm, cellDamage: undefined };           // damage at the edges too: the same in such a flow
+  const flows = [['shear and closing', [-1e-7, 5e-7, 0, -5e-8]], ['opening, with rotation', [2e-8, -4e-7, 3e-7, 1e-8]]];
+  for (const [name, [ux, uy, vx, vy], rheology] of [bbm, whole].flatMap(rheology => flows.map(q => [...q, rheology]))) {
+    const m = createNodalModel(mesh, full(mesh), mesh.inside, rheology, { h, params: pp, flow: (x, y) => [ux * (x - mid) + uy * (y - mid), vx * (x - mid) + vy * (y - mid)] });
     const F = v => Float64Array.of(v), one = bbm.createState(1, pp), out = [F(0), F(0), F(0)], work = {};
     let c = 1, thick = 1;
     for (let k = 0; k < 24; k++) {
@@ -58,12 +61,12 @@ test('in a uniform flow, every cell follows the rheology like a single piece of 
     const { x, y, rstate } = m.state;
     let n = 0, worst = 0;
     for (let i = m.outline.no; i < x.length; i++) {
-      if (Math.hypot(x[i] - L / 2, y[i] - L / 2) > 0.25 * L) continue;
+      if (Math.hypot(x[i] - mid, y[i] - mid) > 0.25 * L) continue;
       n++;
       for (const k of ['sxx', 'syy', 'sxy']) worst = Math.max(worst, Math.abs(rstate[k][i] - one[k][0]) / Math.hypot(one.sxx[0], one.syy[0], one.sxy[0]));
       worst = Math.max(worst, Math.abs(rstate.d[i] - one.d[0]));
     }
-    t.diagnostic(`${name}: damage ${one.d[0].toFixed(3)}, σ11 ${(one.sxx[0] / 1e3).toFixed(2)} kPa; ${n} cells, off by ${worst.toExponential(1)}`);
+    t.diagnostic(`${name}, damage ${rheology === bbm ? 'in the cells' : 'at the edges'}: ${one.d[0].toFixed(3)}, σ11 ${(one.sxx[0] / 1e3).toFixed(2)} kPa; ${n} cells, off by ${worst.toExponential(1)}`);
     assert.ok(n > 60 && one.d[0] > 0.1 && worst < 1e-6, `${name}: ${worst}`);
   }
 });
@@ -90,8 +93,8 @@ test('ice that does not break stays in a closed box, with the same stress as in 
   n.stress.forEach((v, k) => assert.ok(Math.abs(v - e.stress[k]) < 0.05 * e.stress[4] * -1, `strip ${k}: ${v} Pa, ${e.stress[k]} Pa with elements`));
 });
 
-// Without damping, 3 % of the area of this ice would ridge. It would also give way if the
-// open water along the coast passed no force on (numerics/cells.js)
+// With the stress in the cells, which do not feel nodes that zigzag, 3 % of the area of this ice would
+// ridge. It would also give way if the open water along the coast passed no force on (numerics/edges.js)
 test('ice that can break holds in a closed box against a wind of 10 m/s, as in the element scheme', t => {
   const [e, n] = [createModel, createNodalModel].map(create => {
     const m = model(create, box('closed')), s0 = m.stats();
@@ -105,66 +108,66 @@ test('ice that can break holds in a closed box against a wind of 10 m/s, as in t
   assert.ok(n.lost < 1e-3 && e.lost < 1e-3 && n.speed < 1e-3, `${n.lost} ridged, ${e.lost} with elements, ${n.speed} m/s`);
 });
 
-test('damping: against the displacement since the start of the step, with the stiffness of the ice', () => {
-  // ice with a stiffness but no stress, and steps so short that only the damping acts on it
-  const E = 1e13, N = 8, tau = 0.05, mesh = box('closed'), calm = { ...wind(0, 0), Cw: 0 };
-  const soft = { createState: () => ({}), substeps: () => N, stress() {}, stiffness: (ctx, out) => { out.fill(E); } };
-  const run = (rheology, opts, later = {}) => {
-    const m = createNodalModel(mesh, full(mesh, 0.9, x => 1 + x / L), mesh.inside, rheology, { h, ...opts }), s = m.state;
-    let q = 1;
-    const rand = () => { q = (q * 16807) % 2147483647; return 0.2 * q / 2147483647 - 0.1; };   // −0.1..0.1 m/s
-    for (let i = m.outline.no; i < s.x.length; i++) { s.us[i] = rand(); s.vs[i] = rand(); }
-    m.setOptions(later);
-    return m;
-  };
-  // the same by hand, with the displacement in metres
-  const byHand = (m, damping) => {
-    const { x, y, a, V, us, vs, mesh: cells, h: thick } = m.state, n = x.length, F = () => new Float64Array(n), { no } = m.outline;
-    const op = cellOperator(x, y, cells, no, new Uint8Array(n), thick, F().fill(damping * E)), U = [us.slice(), vs.slice()], D = [F(), F()], f = [F(), F()];
-    for (let k = 0; k < N; k++) {
-      const sum = new Float64Array(4 * n);
-      cellStrainRate(op, ...D, F(), F(), F(), sum);
-      f.forEach(a => a.fill(0));
-      cellForce(op, F(), F(), F(), ...D, sum, ...f);
-      for (let i = no; i < n; i++) for (const c of [0, 1]) {
-        U[c][i] += tau * f[c][i] / (PHYSICS.rhoIce * V[i] / a[i] * cells.area[i]);
-        D[c][i] += tau * U[c][i];
-      }
+// The edges of the ice in the model m, in the order in which the rheology gets them (as in nodal.js)
+function edges({ state: { x, y, a, h, mesh }, outline: { no, type } }) {
+  const cells = which(x.length, i => a[i] > 0), water = Uint8Array.from(x, (_, i) => (i < no ? type[i] === OPEN : a[i] === 0));
+  return { cells, op: edgeOperator(x, y, mesh, no, water, Float64Array.from(cells, i => h[i]), cells) };
+}
+
+test('an edge keeps its memory as long as its two nodes are neighbours; a new one starts with the mean of its cells', t => {
+  // The rheology writes a new number for each edge in each step. Loose ice on the left, in a flow that shears it, takes some
+  // of it out through the open boundary, and draws nodes apart and together
+  const mesh = box('open'), ice = full(mesh, 0.5), { x: X, tri } = mesh;
+  for (let e = 0; e < ice.c.length; e++) if (X[tri[3 * e]] > 0.7 * L) ice.c[e] = ice.h[e] = 0;
+  let got, next = 1;
+  const marks = { createState: n => ({ mark: new Float64Array(n) }), stress({ ne, state: { mark } }) { for (let e = 0; e < ne; e++) { got.push(mark[e]); mark[e] = next++; } } };
+  const flow = (x, y, t) => [0.3 + 2e-6 * (x - L / 2) + 0.2 * Math.sin(y / 40e3 + t / 3e4), 0.3 * Math.sin(x / 50e3) - 1.5e-6 * (y - L / 2)];
+  const m = createNodalModel(mesh, ice, mesh.inside, marks, { h, flow }), s = m.state, count = { kept: 0, new: 0, gone: 0 };
+  // nodes are recognized by where they must be after the step
+  const place = (x, y) => `${x} ${y}`;
+  let id = new Map(Array.from(s.x, (x, i) => [place(x, s.y[i]), i])), ids = s.x.length, last = new Map();
+  for (let k = 0; k < 250; k++) {
+    const { cells, op } = edges(m), who = Array.from(s.x, (x, i) => id.get(place(x, s.y[i])) ?? ids++), n = op.volume.length;
+    const key = e => { const [a, b] = op.ends.subarray(2 * e, 2 * e + 2); return `${Math.min(who[a], who[b])} ${Math.max(who[a], who[b])}`; };
+    const start = edgeMean(op, Float64Array.from(cells, i => s.rstate.mark[i]), new Float64Array(n)), now = new Map(), first = next, there = Array.from(s.x, (x, i) => [x, s.y[i]]), time = s.time;
+    got = [];
+    m.step(dt, null, {});
+    assert.equal(got.length, n);
+    for (let e = 0; e < n; e++) {
+      const old = last.get(key(e));
+      assert.equal(got[e], old ?? start[e], `step ${k}, edge ${e}`);
+      if (k > 0) count[old === undefined ? 'new' : 'kept']++;
+      now.set(key(e), first + e);
     }
-    return U;
-  };
-  const far = ([a, b], [c, d]) => Math.max(...a.map((v, i) => Math.hypot(v - c[i], b[i] - d[i])));
-  for (const [name, rheology, opts, later, damping] of [['default', soft, {}, {}, 0.3], ['chosen', soft, { damping: 0.1 }, {}, 0.1],
-    ['changed', soft, {}, { damping: 0.5 }, 0.5], ['none', soft, {}, { damping: 0 }, 0], ['rheology without stiffness', { ...soft, stiffness: undefined }, {}, {}, 0]]) {
-    const m = run(rheology, opts, later), start = [m.state.us.slice(), m.state.vs.slice()], want = byHand(m, damping);
-    for (let k = 0; k < 2; k++) {                          // the second step starts from zero displacement again
-      const next = k ? byHand(m, damping) : want;
-      m.step(N * tau, calm, {});
-      assert.ok(far([m.state.us, m.state.vs], next) < 1e-4, `${name}, step ${k}: off by ${far([m.state.us, m.state.vs], next)} m/s`);
-    }
-    assert.ok(damping > 0 ? far(want, start) > 0.05 : far(want, start) === 0, `${name}: the velocity changes by up to ${far(want, start)} m/s`);
+    if (k > 0) for (const q of last.keys()) if (!now.has(q)) count.gone++;
+    last = now;
+    id = new Map(there.flatMap(([x, y], i) => { const [u, v] = flow(x, y, time); return [[place(x + u * dt, y + v * dt), who[i]], [place(x, y), who[i]]]; }));
   }
+  const { renoding: r, exported } = m.stats();
+  t.diagnostic(`${count.kept} edges kept, ${count.new} new, ${count.gone} gone; ${r.inserted} nodes added, ${r.removed} removed, ${(exported.area / 1e6).toFixed(0)} km² of ice left`);
+  assert.ok(count.new > 200 && count.gone > 200 && count.kept > 50 * count.new && r.inserted > 10 && r.removed > 10 && exported.area > 0);
 });
 
-test('stress scales with the area of its own cell, in ice next to open water too', () => {
+test('stress scales with the area of its own edge, in ice next to open water too; the cells get the mean of their edges', () => {
   // the rheology leaves the stress alone; loose ice on the left, each node with its own velocity
   const mesh = box('closed'), ice = full(mesh, 0.5), { x, tri } = mesh;
   for (let e = 0; e < ice.c.length; e++) if (x[tri[3 * e]] > L / 2) ice.c[e] = ice.h[e] = 0;
-  const lazy = { createState: n => ({ sxx: new Float64Array(n), syy: new Float64Array(n), sxy: new Float64Array(n) }), stress() {} };
+  const lazy = { createState: n => ({ sxx: new Float64Array(n), syy: new Float64Array(n), sxy: new Float64Array(n), other: new Float64Array(n) }), stress() {} };
   const m = createNodalModel(mesh, ice, mesh.inside, lazy, { h, remeshOn: false, flow: (x, y) => [0.1 * Math.sin(x + y), 0.1 * Math.cos(3 * x - y)] });
-  const s = m.state, n = s.x.length, { no } = m.outline, F = () => new Float64Array(n);
-  for (const [q, k] of ['sxx', 'syy', 'sxy'].entries()) s.rstate[k].forEach((_, i, arr) => { arr[i] = s.a[i] > 0 ? 1 + q + Math.sin(i) : 0; });
-  const before = structuredClone(s.rstate), icy = s.a.map(a => +(a > 0));
-  const op = cellOperator(s.x, s.y, s.mesh, no, Uint8Array.from(icy, (is, i) => +(i >= no && !is)), s.h), exx = F(), eyy = F();
+  const s = m.state, { cells, op } = edges(m), n = op.volume.length, F = n => new Float64Array(n);
+  for (const [q, k] of Object.keys(s.rstate).entries()) s.rstate[k].forEach((_, i, arr) => { arr[i] = s.a[i] > 0 ? 1 + q + Math.sin(i) : 0; });
+  const before = structuredClone(s.rstate), pick = a => { const to = F(cells.length + 1); cells.forEach((i, k) => { to[k] = a[i]; }); return to; };
   m.step(dt, null, {});
-  cellStrainRate(op, s.u, s.v, exx, eyy, F());
-  let cells = 0, most = 0;
-  for (let i = no; i < n; i++) {
-    const r = 1 / (1 + dt * (exx[i] + eyy[i]));
-    if (icy[i]) { cells++; most = Math.max(most, Math.abs(r - 1)); }
-    for (const [k, arr] of Object.entries(before)) assert.ok(Math.abs(s.rstate[k][i] - r * arr[i]) < 1e-12, `${k} at node ${i}: ${s.rstate[k][i]} from ${arr[i]}, area × ${1 / r}`);
+  const e = [F(n), F(n), F(n)];
+  edgeStrainRate(op, pick(s.u), pick(s.v), ...e);
+  const r = e[0].map((v, k) => 1 / (1 + dt * (v + e[1][k])));   // old / new area
+  assert.ok(cells.length > 100 && cells.length < 0.7 * (s.x.length - m.outline.no) && Math.max(...r.map(q => Math.abs(q - 1))) > 0.002, `${cells.length} cells with ice`);
+  for (const [k, arr] of Object.entries(before)) {
+    const want = F(cells.length);
+    cellMean(op, edgeMean(op, pick(arr), F(n)).map((v, q) => (k === 'other' ? v : r[q] * v)), want);
+    cells.forEach((i, c) => assert.ok(Math.abs(s.rstate[k][i] - want[c]) < 1e-12, `${k} at node ${i}: ${s.rstate[k][i]}, ${want[c]} expected`));
+    s.a.forEach((a, i) => assert.ok(a > 0 || s.rstate[k][i] === 0));
   }
-  assert.ok(cells > 100 && cells < 0.7 * (n - no) && most > 0.002, `${cells} cells with ice, area changes by up to ${most}`);
 });
 
 test('a rheology that needs no sub-steps: from rest, ice without stress moves as in free drift', () => {
@@ -259,6 +262,12 @@ test('the rheology can change while the model runs: stress and damage start anew
   assert.ok(damaged > 50 && s.rstate.d.length === s.x.length && s.rstate.d.every(d => d === 0), `${damaged} cells were damaged`);
   go(5, p);
   check(m, s0);
+  // the edges, too, forget their stress, even if the next rheology has the same names for it
+  let most = 0;
+  m.setRheology({ ...bbm, edgeStress({ state }) { for (const a of [state.sxx, state.syy, state.sxy]) for (const v of a) most = Math.max(most, Math.abs(v)); } }, p);
+  assert.ok(Math.max(...Object.values(s.rstate).flatMap(a => [...a])) === 0);
+  go(1, p);
+  assert.equal(most, 0);
 });
 
 test('the largest thickness allowed in free drift is no limit with BBM, which resists ridging itself', () => {
@@ -280,7 +289,7 @@ test('automatic number of sub-steps: as in the element scheme, and more where li
 });
 
 // Median deformation rate of the triangles in the ice, away from the coast, per day. Motion that
-// zigzags from node to node shows here, not in the strain rate of the cells
+// zigzags from node to node shows here, not in the mean strain rate of the cells
 function deformation({ x, y, u, v, a, c, tri, fixed }) {
   const all = [];
   for (let q = 0; q < tri.length; q += 3) {
@@ -309,5 +318,5 @@ test('BBM on the Arctic: damage, drift, deformation and ridging as in the elemen
   assert.equal(n.substeps, 200);
   // less ice ridges: opening and closing within one cell cancel, and a cell is twice as large as a triangle
   for (const [k, most] of [['lost', 0.3], ['speed', 0.1], ['damage', 0.1], ['hmax', 0.2]]) assert.ok(Math.abs(n[k] / e[k] - 1) < most, `${k}: ${n[k]}, ${e[k]} with elements`);
-  assert.ok(n.median < 3 * e.median, `median deformation ${n.median}, ${e.median} per day with elements; without damping seven times as much`);
+  assert.ok(n.median < 2 * e.median, `median deformation ${n.median}, ${e.median} per day with elements; seven times as much where nodes zigzag freely`);
 });

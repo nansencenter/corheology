@@ -74,15 +74,25 @@ test('BBM: no stress in open water; stiffness falls with concentration as e^(−
   close(part / full, Math.exp(-p.C * 0.1), 1e-9);
 });
 
-test('BBM: the stiffness that the nodal scheme takes for its damping is the one in the stress', () => {
-  const pp = { ...p, lambda0: 1e30 };                // elastic only
-  for (const [c, d0] of [[1, 0], [0.95, 0.4], [0.9, 0.9], [0, 0]]) {
-    const F = v => Float64Array.of(v), state = bbm.createState(1, pp), out = F(NaN), ctx = { ne: 1, p: pp, state, work: {}, c: F(c), h: F(c) };
-    state.d[0] = d0;
-    bbm.prepare(ctx); bbm.stiffness(ctx, out);
-    const dt = 1, exx = 1e-9, [sxx] = one({ exx, c, h: c, d0, dt, pp });
-    close(out[0], sxx * (1 - p.nu ** 2) / (dt * exx), 1e-9);
+test('BBM in two parts, for the edges and the cells of the nodal scheme: the same as stress() where all of them are alike', () => {
+  const F = v => Float64Array.of(v), seen = { broken: 0, whole: 0 }, strain = { exx: -2e-6, eyy: 1e-6, exy: 1.5e-6 };
+  // in tension, elastic, ridging; the last four outside the envelope
+  const start = [[0, 0, 0], [-5e3, -4e3, 0], [-3e4, -3e4, 1e3], [2e4, -1e4, 5e3], [-3e4, 1e4, 2e4], [1e4, 1e4, 0], [-5e4, -5e4, 6e4]];
+  for (const pp of [p, instant, strong, { ...p, alpha: 4 }]) for (const s of start) for (const [c, d0] of [[1, 0], [0.95, 0.4], [0.9, 0.99], [0.05, 0.2]]) {
+    const want = one({ ...strain, s, c, h: c, d0, dt: 4, pp }), state = { sxx: F(s[0]), syy: F(s[1]), sxy: F(s[2]) };
+    const ice = { q: F(NaN), Pmax: F(NaN) }, rates = { exx: F(strain.exx), eyy: F(strain.eyy), exy: F(strain.exy) };
+    const cell = { ne: 1, dt: 900, res: 6.5e3, size: F(1e4), p: pp, state: { d: F(d0) }, h: F(c), c: F(c), work: {}, ice, keep: F(NaN), ...state };
+    bbm.prepare(cell);
+    bbm.edgeStress({ ne: 1, dt: 4, p: pp, state, ice, ...rates });
+    cell.dt = 4;
+    bbm.cellDamage(cell);
+    [state.sxx, state.syy, state.sxy].forEach((v, k) => close(v[0] * cell.keep[0], want[k]));
+    assert.equal(cell.state.d[0], want[3]);
+    close(ice.q[0], c > 0.1 ? (1 - want[3]) * Math.exp(-pp.C * (1 - c)) : 0);
+    seen[cell.keep[0] < 1 ? 'broken' : 'whole']++;
   }
+  assert.ok(seen.broken > 15 && seen.whole > 15, `${seen.broken} broke, ${seen.whole} did not`);
+  assert.deepEqual(Object.keys(bbm.ice), ['q', 'Pmax'], 'what the edges get from their cells');
 });
 
 test('BBM damage at once (slowDamage = 0): stress outside the envelope returns onto it', () => {

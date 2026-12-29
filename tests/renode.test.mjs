@@ -62,6 +62,8 @@ test('renoding restores the spacing and conserves ice; the outline stays', () =>
     assert.ok(Math.abs(damaged(r) / damaged(old) - 1) < 1e-13, `damage × ice area: ${damaged(r)} from ${damaged(old)}`);
     assert.ok(d.length === r.x.length && d.every((v, i) => (r.a[i] > 0 ? v > 0.3 - 1e-12 && v < 0.9 + 1e-12 : v === 0)), 'the damage stays between the smallest and the largest');
     for (let i = 0; i < no; i++) assert.ok(r.x[i] === s0.x[i] && r.y[i] === s0.y[i] && r.a[i] === 0 && r.V[i] === 0, `outline node ${i}`);
+    assert.ok(r.old.length === r.x.length && r.old.filter(i => i < 0).length === r.inserted, 'new nodes have no old number');
+    assert.ok(r.old.every((i, k) => i < 0 || (r.x[k] === old.x[i] && r.y[k] === old.y[i])), 'the others are where they were');
   });
   assert.ok(s.inserted > 50 && s.removed > 50, `${s.inserted} nodes added, ${s.removed} removed`);
   for (const { i, j, l } of edges(s)) {

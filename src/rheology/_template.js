@@ -8,10 +8,14 @@
 //
 // All per-element arrays are typed arrays of length ne (number of triangles).
 //
-// Nodal scheme: there (model/nodal.js) the elements are the Voronoi cells of the nodes,
-// and everything below that is said of a triangle holds for a cell. Its size is the mean
-// distance to its neighbours, and its altitude the smallest one of the triangles around.
-// Only cells with ice are passed to the functions; createState() gets the number of all nodes.
+// Nodal scheme: there (model/nodal.js) nodes carry the ice of their Voronoi cells, and the stress
+// belongs to the edges between neighbouring cells (numerics/edges.js). Without more, the model calls
+// prepare() and stress() for the edges with ice, in short pieces: everything below that is said of a
+// triangle then holds for an edge. It has its own memory, and as c, h, area and size the means of its two
+// cells. The size of a cell is the mean distance to its neighbours. A rheology with damage should have it
+// in the cells: see edgeStress() and cellDamage(). Both schemes call substeps() with triangles or cells;
+// the altitude of a cell is the smallest one of the triangles around. createState() gets the number of all
+// nodes, and the state of a cell is the mean of its edges.
 //
 // Threads: the model may call prepare() and stress() in several threads at
 // once, each with its own contiguous range of triangles: ctx.ne is then the
@@ -68,13 +72,6 @@ export default {
   // ctx.ne is larger than your arrays (they may be longer than ne).
   prepare(ctx) {},
 
-  // Optional. Write the elastic stiffness of each element at the start of the step, Pa, into
-  // out. The nodal scheme uses it to damp motion that zigzags from node to node, which the
-  // strain rate of the cells does not show (numerics/cells.js); without it there is no damping.
-  // Called once per step after prepare(), with the same ctx, on one thread.
-  // Leave it out if the rheology is not elastic.
-  stiffness({ ne, p }, out) { for (let e = 0; e < ne; e++) out[e] = p.E; },
-
   // Per-element memory, e.g. stress for elastic rheologies or damage.
   createState(ne, p) {
     return { sxx: new Float64Array(ne), syy: new Float64Array(ne), sxy: new Float64Array(ne) };
@@ -103,4 +100,20 @@ export default {
       ctx.sxx[e] = state.sxx[e]; ctx.syy[e] = state.syy[e]; ctx.sxy[e] = state.sxy[e];
     }
   },
+
+  // Optional, for the nodal scheme only: stress() in two parts, for a rheology with damage. With damage in
+  // the cells, fractures are narrower and the stress is calmer than with damage at each edge. An example
+  // is bbm.js.
+  //   ice          what edgeStress() must know about the ice, by names, one value per cell; true if
+  //                cellDamage() changes it. prepare(), called for the cells, writes the first values
+  //                into ctx.ice[name] (there is no ctx.ice in the element scheme)
+  //   edgeStress   writes the new stress of the edges into state.sxx, state.syy, state.sxy, from their strain
+  //                rate; no other part of the state belongs to the edges. ctx.ice[name] is the mean of the
+  //                two cells. There is no c, h, area, size or work here
+  //   cellDamage   does the rest, for the cells: all but the stress in the state belongs to them. ctx.sxx,
+  //                ctx.syy and ctx.sxy are the mean stress of their edges. Writes into ctx.keep the part of the
+  //                stress that is left (1: all of it); an edge keeps the mean part of its two cells
+  // ice: { stiffness: true },
+  // edgeStress(ctx) {},
+  // cellDamage(ctx) {},
 };

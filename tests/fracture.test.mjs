@@ -52,10 +52,11 @@ function floe(points, turn) {
 // The walls of the model cannot move. Instead the ice feels an even compression along y in addition to its own motion,
 // and the widening ν × as large that goes with it: the same as walls that approach each other
 const RATE = 1e-8;                                         // 1/s
-const squeezed = { ...bbm, id: 'bbm, squeezed', stress(ctx) {
+const squeezing = f => ctx => {
   for (let e = 0; e < ctx.ne; e++) { ctx.exx[e] += p.nu * RATE; ctx.eyy[e] -= RATE; }
-  bbm.stress(ctx);
-} };
+  f(ctx);
+};
+const squeezed = { ...bbm, id: 'bbm, squeezed', stress: squeezing(bbm.stress), edgeStress: squeezing(bbm.edgeStress) };
 
 // Squeeze for two hours; the floe breaks after about 100 minutes. Returns the largest load, Pa, and per element
 // or cell its place, area and damage

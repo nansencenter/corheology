@@ -124,7 +124,12 @@ on a static host.
   m/s, as in the element scheme; without damping, 3% of its area ridges in a
   day. After a day of that wind on the Arctic at 20 km, mean drift and damage
   are within 3% of the element scheme's, and 12% less ice has ridged. Fractures
-  come out wider: a cell covers twice the area of a triangle.
+  depend less on the mesh: when a floe is squeezed until it breaks, turning a
+  regular mesh does not turn the fractures, while in the element scheme they
+  turn by about 0.7° per degree; and the same ice breaks in nearly the same
+  places on different nodes. But in this test they come out almost three times
+  as wide: a cell covers twice the area of a triangle, and the damping spreads
+  the damage.
 - **Threads.** The sub-steps (strain rate, stress, forces, velocities) can
   be shared between threads, each taking a compact patch of the mesh; set the
   number in the Numerics tab (default 2). At 10 km, BBM runs 1.85× faster on

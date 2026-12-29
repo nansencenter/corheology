@@ -48,6 +48,19 @@ test('linear flow: the strain rate is exact in every cell; a rotation gives zero
   }
 });
 
+test('a cell counts each triangle around it by the part that lies in the cell', () => {
+  const { x, no, mesh } = nodes(20e3), { tri, share } = mesh, { weight, size } = cellWeights(mesh, no, new Uint8Array(x.length));
+  let seen = 0;
+  for (let q = 0; q < tri.length; q++) {
+    const t = q - q % 3, parts = share.subarray(t, t + 3), area = parts[0] + parts[1] + parts[2];
+    // not next to the outline, where cells reach up to the coast, nor in obtuse triangles, where small parts are made larger
+    if (Math.min(...parts) < 0.05 * area || Math.min(...tri.subarray(t, t + 3)) < no) continue;
+    assert.ok(Math.abs(weight[q] * size[tri[q]] - share[q]) < 1e-9 * area, `corner ${q}: ${weight[q] * size[tri[q]]}, ${share[q]} expected`);
+    seen++;
+  }
+  assert.ok(seen > 3000, `${seen} corners`);
+});
+
 test('smooth flow: the error halves with the mesh spacing', t => {
   const U = 0.2, k = 2 * Math.PI / 400e3;                  // waves, 400 km long
   const flow = (x, y) => [U * Math.sin(k * x) * Math.cos(k * y), U * Math.cos(k * x + k * y / 2)];

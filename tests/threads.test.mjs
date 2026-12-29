@@ -91,15 +91,16 @@ function same(a, b, what) {
 test('nodal scheme: the same results to the last bit, whatever the number of threads', async t => {
   const pools = { 1: null, 2: await pool(2), 3: await pool(3), 5: await pool(5) };
   const box = square(1000e3, 'open'), events = { inserted: 0, removed: 0, left: 0 };
-  for (const [name, create, steps, wind] of [['Arctic', () => nodal(), 16, storm], ['box, open on the right', () => nodal(bbm, ...box), 60, () => ({ ...storm(0), windDir: 80 })]]) {
+  const kept = { ...p, keepPressure: 1 };
+  for (const [name, create, steps, wind, params = p] of [['Arctic', () => nodal(), 16, storm], ['Arctic, pressure kept', () => nodal(), 6, storm, kept], ['box, open on the right', () => nodal(bbm, ...box), 60, () => ({ ...storm(0), windDir: 80 })]]) {
     const one = create(), several = [2, 3, 5].map(threads => ({ threads, m: create() })), changing = create();
     for (const { m, threads } of several) m.setPool(pools[threads]);
     for (let k = 0; k < steps; k++) {
-      one.step(900, wind(k), p);
-      for (const { m, threads } of several) { m.step(900, wind(k), p); assert.equal(m.stats().threads, threads); }
+      one.step(900, wind(k), params);
+      for (const { m, threads } of several) { m.step(900, wind(k), params); assert.equal(m.stats().threads, threads); }
       const threads = [1, 2, 5][k % 3];
       changing.setPool(pools[threads]);
-      changing.step(900, wind(k), p);
+      changing.step(900, wind(k), params);
       assert.equal(changing.stats().threads, threads);
     }
     for (const { m, threads } of several) same(one, m, `${name}, ${threads} threads`);

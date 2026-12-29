@@ -222,7 +222,7 @@ export function createNodalModel(mesh, ice, inside, rheology, opts = {}) {
       c: pick(s.c), h: thick, area: pick(mesh.area), size: pick(size),
       us: pick(us, m + 1), vs: pick(vs, m + 1), u: F(), v: F(),
       mass: pick(mass), rarea, cor: pick(cor), fixed: store.take(Uint8Array, m),
-      state, sxx, syy, sxy, damage, keep: F(), ice: damage && each(rh.ice, () => F()),
+      state, sxx, syy, sxy, damage, keep: F(), held: F(), ice: damage && each(rh.ice, () => F()),
     };
     const need = rh.substeps?.({ ...job, ne: m, p: params, state: own, hm, alt: pick(alt) }) ?? 1;
     substeps = job.nsub = Math.min(MAX_SUBSTEPS, Math.max(1, Math.ceil(need)));

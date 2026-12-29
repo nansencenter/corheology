@@ -60,13 +60,13 @@ const squeezed = { ...bbm, id: 'bbm, squeezed', stress: squeezing(bbm.stress), e
 
 // Squeeze for two hours; the floe breaks after about 100 minutes. Returns the largest load, Pa, and per element
 // or cell its place, area and damage
-function squeeze(create, mesh, thick = () => 1) {
+function squeeze(create, mesh, thick = () => 1, params = p) {
   const { x, y, tri } = mesh, centre = e => [x, y].map(q => (q[tri[3 * e]] + q[tri[3 * e + 1]] + q[tri[3 * e + 2]]) / 3), ne = tri.length / 3;
   const ice = { c: new Float64Array(ne).fill(1), h: Float64Array.from({ length: ne }, (_, e) => thick(...centre(e))) };
-  const m = create(mesh, ice, mesh.inside, squeezed, { h, params: p, remeshOn: false }), s = m.state, elements = create === createModel;
+  const m = create(mesh, ice, mesh.inside, squeezed, { h, params, remeshOn: false }), s = m.state, elements = create === createModel;
   let load = 0;
   for (let k = 0; k < 8; k++) {
-    m.step(900, { windSpeed: 0, windDir: 0, Ca: 0, Cw: 6e-3 }, p);
+    m.step(900, { windSpeed: 0, windDir: 0, Ca: 0, Cw: 6e-3 }, params);
     load = Math.max(load, -mean([...s.rstate.syy].filter((_, i) => s.c[i] > 0)));
   }
   const at = i => (elements ? [s.x, s.y].map(q => (q[s.tri[3 * i]] + q[s.tri[3 * i + 1]] + q[s.tri[3 * i + 2]]) / 3) : [s.x[i], s.y[i]]);
@@ -99,11 +99,17 @@ function alike(a, b) {
   return sum((u, v) => u * v) / Math.sqrt(sum(u => u * u) * sum((u, v) => v * v));
 }
 
+// The floe on a regular mesh that is turned in six ways. A line of the mesh then lies 32 to 47 degrees from the pressure
+const turns = [2, 5, 8, 11, 14, 17], done = {};
+function turned(create, keepPressure) {
+  const params = { ...p, keepPressure }, points = regular();
+  return done[create.name + keepPressure] ??= turns.map(turn => squeeze(create, floe(points, turn), undefined, params));
+}
+
 test('turning a regular mesh turns the fractures of the element scheme, but not those of the nodal scheme', t => {
-  const turns = [2, 5, 8, 11, 14, 17], points = regular();   // a line of the mesh lies 32 to 47 degrees from the pressure
   const theory = 2 * p.cref * Math.sqrt(p.lref / (0.65 * h)) / (1 - p.mu);   // load on the Mohr–Coulomb envelope when squeezed from two sides only
   const [e, n] = [createModel, createNodalModel].map(create => {
-    const runs = turns.map(turn => squeeze(create, floe(points, turn))), dir = runs.map(direction), a = mean(turns), b = mean(dir);
+    const runs = turned(create, 0), dir = runs.map(direction), a = mean(turns), b = mean(dir);
     return { runs, dir, slope: turns.reduce((s, x, k) => s + (x - a) * (dir[k] - b), 0) / turns.reduce((s, x) => s + (x - a) ** 2, 0) };
   });
   t.diagnostic(`mesh turned by ${turns.join(', ')} degrees: fractures at ${[n, e].map(q => q.dir.map(v => v.toFixed(0)).join(' ')).join(' degrees from the pressure; elements ')}`);
@@ -112,6 +118,15 @@ test('turning a regular mesh turns the fractures of the element scheme, but not 
   for (const v of n.dir) assert.ok(v > 30 && v < 45, `fracture ${v} degrees from the pressure`);
   assert.ok(Math.abs(n.slope) < 0.3, `nodes: ${n.slope} degrees per degree`);
   assert.ok(e.slope > 0.4, `elements: ${e.slope}. They break along the triangles, and the test must be able to see that`);
+});
+
+test('fractures cross at a smaller angle when ice that breaks keeps its pressure, in both schemes', t => {
+  // In theory, for even ice: 42 and 35 degrees from the pressure (see rheology/bbm.js)
+  for (const [name, create] of [['nodes', createNodalModel], ['elements', createModel]]) {
+    const [now, kept] = [0, 1].map(keepPressure => mean(turned(create, keepPressure).map(direction)));
+    t.diagnostic(`${name}: fractures at ${kept.toFixed(1)} degrees from the pressure, against ${now.toFixed(1)}`);
+    assert.ok(kept > 30 && kept < 36 && now - kept > 3.5, `${name}: ${kept} and ${now} degrees from the pressure`);
+  }
 });
 
 test('the same ice breaks in the same places, whichever nodes it is on', t => {

@@ -75,23 +75,30 @@ test('BBM: no stress in open water; stiffness falls with concentration as e^(−
 });
 
 test('BBM in two parts, for the edges and the cells of the nodal scheme: the same as stress() where all of them are alike', () => {
-  const F = v => Float64Array.of(v), seen = { broken: 0, whole: 0 }, strain = { exx: -2e-6, eyy: 1e-6, exy: 1.5e-6 };
+  const F = v => Float64Array.of(v), seen = { broken: 0, whole: 0, held: 0 }, strain = { exx: -2e-6, eyy: 1e-6, exy: 1.5e-6 };
   // in tension, elastic, ridging; the last four outside the envelope
   const start = [[0, 0, 0], [-5e3, -4e3, 0], [-3e4, -3e4, 1e3], [2e4, -1e4, 5e3], [-3e4, 1e4, 2e4], [1e4, 1e4, 0], [-5e4, -5e4, 6e4]];
-  for (const pp of [p, instant, strong, { ...p, alpha: 4 }]) for (const s of start) for (const [c, d0] of [[1, 0], [0.95, 0.4], [0.9, 0.99], [0.05, 0.2]]) {
+  const kept = [p, instant].map(q => ({ ...q, keepPressure: 1 }));
+  for (const pp of [p, instant, strong, { ...p, alpha: 4 }, ...kept]) for (const s of start) for (const [c, d0] of [[1, 0], [0.95, 0.4], [0.9, 0.99], [0.05, 0.2]]) {
     const want = one({ ...strain, s, c, h: c, d0, dt: 4, pp }), state = { sxx: F(s[0]), syy: F(s[1]), sxy: F(s[2]) };
     const ice = { q: F(NaN), Pmax: F(NaN) }, rates = { exx: F(strain.exx), eyy: F(strain.eyy), exy: F(strain.exy) };
-    const cell = { ne: 1, dt: 900, res: 6.5e3, size: F(1e4), p: pp, state: { d: F(d0) }, h: F(c), c: F(c), work: {}, ice, keep: F(NaN), ...state };
+    const cell = { ne: 1, dt: 900, res: 6.5e3, size: F(1e4), p: pp, state: { d: F(d0) }, h: F(c), c: F(c), work: {}, ice, keep: F(NaN), held: F(NaN), ...state };
     bbm.prepare(cell);
     bbm.edgeStress({ ne: 1, dt: 4, p: pp, state, ice, ...rates });
     cell.dt = 4;
     bbm.cellDamage(cell);
-    [state.sxx, state.syy, state.sxy].forEach((v, k) => close(v[0] * cell.keep[0], want[k]));
+    const mean = 0.5 * (state.sxx[0] + state.syy[0]);
+    [state.sxx, state.syy, state.sxy].forEach((v, k) => close(v[0] * cell.keep[0] + (k < 2 ? cell.held[0] * mean : 0), want[k]));
     assert.equal(cell.state.d[0], want[3]);
     close(ice.q[0], c > 0.1 ? (1 - want[3]) * Math.exp(-pp.C * (1 - c)) : 0);
     seen[cell.keep[0] < 1 ? 'broken' : 'whole']++;
+    if (cell.held[0] !== 0) {
+      seen.held++;
+      assert.ok(pp.keepPressure && mean < 0, 'only pressure is kept');
+      close(cell.keep[0] + cell.held[0], 1);         // all of it
+    }
   }
-  assert.ok(seen.broken > 15 && seen.whole > 15, `${seen.broken} broke, ${seen.whole} did not`);
+  assert.ok(seen.broken > 15 && seen.whole > 15 && seen.held > 5, `${seen.broken} broke, ${seen.held} of them kept their pressure, ${seen.whole} did not break`);
   assert.deepEqual(Object.keys(bbm.ice), ['q', 'Pmax'], 'what the edges get from their cells');
 });
 
@@ -113,6 +120,33 @@ test('BBM damage: compression beyond N is capped at N', () => {
   const res = 6.5e3, N = p.Nref * Math.sqrt(p.lref / res), s0 = -2 * N;
   const out = one({ s: [s0, s0, 0], dt: 1e-6, res, pp: instant });
   close(inv(out)[0], -N, 1e-6);
+});
+
+test('BBM, keepPressure: ice that breaks under pressure keeps it, and only its shear stress returns onto the envelope', () => {
+  const res = 6.5e3, c = cohesion(res), kept = { ...instant, keepPressure: 1 };
+  for (const s of [[-3e4, 1e4, 2e4], [-5e4, -5e4, 6e4], [-4.1e4, 4e4, 0]]) {
+    const [sN0, tau0] = inv(s), out = one({ s, dt: 1e-6, res, d0: 0.2, pp: kept }), [sN, tau] = inv(out);
+    assert.ok(sN0 < 0 && tau0 > c - p.mu * sN0, 'starts outside, under pressure');
+    close(sN, sN0, 1e-6);
+    close(tau, c - p.mu * sN0, 1e-6);
+    close((out[0] - out[1]) / tau, (s[0] - s[1]) / tau0, 1e-6);       // the shear stress keeps its direction
+    close(out[2] / tau, s[2] / tau0, 1e-6);
+    close(out[3], 0.2 + (1 - (c - p.mu * sN0) / tau0) * 0.8, 1e-6);
+  }
+  // in tension, inside the envelope, and beyond the limit N: as without the option
+  const N = 2e4, weak = { Nref: N / Math.sqrt(p.lref / res) };
+  for (const s of [[2e4, -1e4, 5e3], [1e4, 1e4, 0], [4e4, -4e4, 0], [-5e3, -4e3, 0], [-3e4, -3e4, 1e3], [-5e4, -1e4, 2e4]])
+    assert.deepEqual(one({ s, res, d0: 0.2, pp: { ...kept, ...weak } }), one({ s, res, d0: 0.2, pp: { ...instant, ...weak } }));
+  assert.ok(inv(one({ s: [-1.9e4, -1.9e4, 6e4], dt: 1e-6, res, pp: { ...kept, ...weak } }))[0] < -1.89e4, 'kept up to N');
+});
+
+test('BBM, keepPressure with damage over t_d: only the shear stress falls, by (1 − d_crit) Δt/t_d of itself', () => {
+  const res = 6.5e3, size = 9e3, dt = 2, s = [-3e4, 1e4, 2e4], d0 = 0.3, out = one({ s, dt, res, size, d0, pp: strong });
+  const [sN, tau] = inv(out), dcrit = (cohesion(res) - p.mu * sN) / tau, w = dt * Math.sqrt(p.Y * (1 - d0) / (2 * (1 + p.nu) * 917)) / size;
+  assert.ok(sN < 0 && dcrit > 0 && dcrit < 1 && w > 0.01 && w < 1);
+  const got = one({ s, dt, res, size, d0, pp: { ...p, keepPressure: 1 } });
+  close(got[3], d0 + (1 - dcrit) * (1 - d0) * w - dt / (p.heal * 86400), 1e-9);
+  [sN, sN, 0].forEach((m, i) => close(got[i], m + (out[i] - m) * (1 - (1 - dcrit) * w), 1e-9));
 });
 
 test('BBM damage over t_d (default, as the neXtSIM code): Δd = (1 − d)(1 − d_crit) Δt/t_d', () => {

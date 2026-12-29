@@ -10,6 +10,7 @@ import { generateMesh, OPEN } from '../src/mesh/generate.js';
 import { initialIce } from '../src/model/init.js';
 import { createModel } from '../src/model/model.js';
 import { createNodalModel } from '../src/model/nodal.js';
+import { relieve } from '../src/model/nodalsteps.js';
 import { edgeOperator, edgeStrainRate, edgeMean, cellMean, which } from '../src/numerics/edges.js';
 import { byId, paramValues } from '../src/rheology/index.js';
 
@@ -40,10 +41,11 @@ function check(m, s0) {
 test('in a uniform flow, every cell follows the rheology like a single piece of ice', t => {
   // Far from the coast: a cell with other stress changes those around it a little, through the edges that they share.
   // Without the time scale of damage, which depends on the size of the cell
-  const mid = 0.75 * L, mesh = box('closed', 2 * mid), pp = { ...p, slowDamage: 0 };
+  const mid = 0.75 * L, mesh = box('closed', 2 * mid);
   const whole = { ...bbm, cellDamage: undefined };           // damage at the edges too: the same in such a flow
-  const flows = [['shear and closing', [-1e-7, 5e-7, 0, -5e-8]], ['opening, with rotation', [2e-8, -4e-7, 3e-7, 1e-8]]];
-  for (const [name, [ux, uy, vx, vy], rheology] of [bbm, whole].flatMap(rheology => flows.map(q => [...q, rheology]))) {
+  const flows = [['shear and closing', [-1e-7, 5e-7, 0, -5e-8]], ['opening, with rotation', [2e-8, -4e-7, 3e-7, 1e-8]], ['shear and closing, pressure kept', [-1e-7, 5e-7, 0, -5e-8], 1]];
+  for (const [name, [ux, uy, vx, vy], keepPressure = 0, rheology] of [bbm, whole].flatMap(rheology => flows.map(([a, b, c]) => [a, b, c, rheology]))) {
+    const pp = { ...p, slowDamage: 0, keepPressure };
     const m = createNodalModel(mesh, full(mesh), mesh.inside, rheology, { h, params: pp, flow: (x, y) => [ux * (x - mid) + uy * (y - mid), vx * (x - mid) + vy * (y - mid)] });
     const F = v => Float64Array.of(v), one = bbm.createState(1, pp), out = [F(0), F(0), F(0)], work = {};
     let c = 1, thick = 1;
@@ -146,6 +148,15 @@ test('an edge keeps its memory as long as its two nodes are neighbours; a new on
   const { renoding: r, exported } = m.stats();
   t.diagnostic(`${count.kept} edges kept, ${count.new} new, ${count.gone} gone; ${r.inserted} nodes added, ${r.removed} removed, ${(exported.area / 1e6).toFixed(0)} km² of ice left`);
   assert.ok(count.new > 200 && count.gone > 200 && count.kept > 50 * count.new && r.inserted > 10 && r.removed > 10 && exported.area > 0);
+});
+
+test('an edge loses stress by the mean of what its two cells lose; pressure only to cells that do not keep it', () => {
+  // cells: 0 whole; 1 broken; 2 broken, keeps its pressure. Edges between 0–0, 0–1, 0–2, 1–2 and 2–2
+  const keep = [1, 0.6, 0.8], held = [0, 0, 0.2], pair = [0, 0, 0, 1, 0, 2, 1, 2, 2, 2], F = v => new Float64Array(5).fill(v);
+  const s = [F(-3), F(-1), F(2)];                            // σN = −2, half the difference −1
+  relieve({ pair }, keep, held, ...s, 1, 5);
+  const want = [[1, 1], [0.8, 0.8], [0.9, 1], [0.7, 0.8], [0.8, 1]];   // what is left of the shear stress, of the pressure
+  want.forEach(([shear, mean], e) => [-2 * mean - shear, -2 * mean + shear, 2 * shear].forEach((v, k) => assert.ok(Math.abs(s[k][e] - v) < 1e-14, `edge ${e}: ${s[k][e]}, not ${v}`)));
 });
 
 test('stress scales with the area of its own edge, in ice next to open water too; the cells get the mean of their edges', () => {

@@ -56,6 +56,15 @@
 // returns in one sub-step (Ólason et al., 2026, Eqs. 43, 44: the scheme that paper
 // describes for neXtSIM2; the neXtSIM code of 2026-08 uses t_d).
 //
+// Ice that breaks thus loses pressure along with shear stress. With the option keepPressure = 1 (not in neXtSIM),
+// ice that breaks under pressure, −N ≤ σN < 0, keeps σN: only its shear stress falls, towards the envelope at
+// the same σN, and the damage grows as above, with
+//   d_crit = (c − μ σN) / τ,   σ ← σ' − (1 − d_crit) (σ' − σN I) Δt/t_d
+// Ice in tension, or beyond −N, still loses all of its stress; at σN = 0 the two rules are the same. This is the stress
+// correction of Plante and Tremblay (2021), The Cryosphere 15, 5623–5638, Eqs. 20 and 29, with their angle
+// γ = 0. Faults then cross at smaller angles: in even ice squeezed between two walls at arccos(μ/2),
+// instead of arccos(μ/2 − (1 − ν)/(2 (1 + ν))); with the default values 70° instead of 84°.
+//
 // Healing (2022, Eq. 32), as in the neXtSIM code: ḋ = −e^(−C(1−A)) / t_h, so
 // ice in lower concentration heals more slowly; t_h = k_th / ΔT. The model has
 // no thermodynamics yet, so t_h is a parameter (neXtSIM's operational value is
@@ -89,11 +98,16 @@ function left(q, sN, Pmax, dt, lambda0, am1) {
 }
 
 // (45): d_crit of the stress s1, s2, s3 = σ11, σ22, σ12. It is in (0, 1) exactly when the stress is
-// outside the envelope, that is, when τ > c − μ σN or σN < −N
-function critical(s1, s2, s3, coh, mu, Nmax) {
+// outside the envelope, that is, when τ > c − μ σN or σN < −N. keepP: the option keepPressure
+function critical(s1, s2, s3, coh, mu, Nmax, keepP) {
   const sN = 0.5 * (s1 + s2), half = 0.5 * (s1 - s2), tau = Math.sqrt(half * half + s3 * s3);
-  return sN < -Nmax ? -Nmax / sN : (tau > coh - mu * sN ? coh / (tau + mu * sN) : 1);
+  if (sN < -Nmax) return -Nmax / sN;
+  if (!(tau > coh - mu * sN)) return 1;
+  return keepP && sN < 0 ? (coh - mu * sN) / tau : coh / (tau + mu * sN);
 }
+
+// keepPressure: does ice with this mean stress keep it when it breaks?
+const lasts = (sN, Nmax) => sN < 0 && sN >= -Nmax;
 
 export default {
   id: 'bbm',
@@ -116,6 +130,7 @@ export default {
     Nref: { value: 1e10, min: 1e6, max: 1e12, step: 1e9, unit: 'Pa', label: 'Compressive stress limit at the reference scale N_ref' },
     heal: { value: 5, min: 0.1, max: 1000, step: 1, unit: 'days', label: 'Healing time t_h' },
     slowDamage: { value: 1, min: 0, max: 1, step: 1, label: 'Damage over t_d (1: as the neXtSIM code; 0: at once, Ólason 2026)' },
+    keepPressure: { value: 0, min: 0, max: 1, step: 1, label: 'Keep the pressure when ice breaks (0: no, as the neXtSIM code; 1: yes)' },
     nsub: { value: 200, min: 0, max: 5000, step: 10, label: 'Sub-steps per time step (0: automatic, from the Courant number)' },
     courant: { value: 0.5, min: 0.05, max: 2, step: 0.05, label: 'Sub-step Courant number (automatic sub-steps)' },
   },
@@ -173,7 +188,7 @@ export default {
     const scale = Math.sqrt(p.lref / res);                 // size effect, R = √(mean triangle area)
     const coh = p.cref * scale, Nmax = p.Nref * scale;     // cohesion, compressive limit, Pa
     const healStep = dt / (p.heal * 86400);
-    const slow = !!p.slowDamage, shear = 1 / (2 * (1 + nu) * PHYSICS.rhoIce);
+    const slow = !!p.slowDamage, shear = 1 / (2 * (1 + nu) * PHYSICS.rhoIce), keepP = !!p.keepPressure;
     for (let e = 0; e < ne; e++) {
       const cf = conc[e];                                  // e^(−C(1−A)), 0 where c ≤ MIN_C
       if (cf === 0) {                                      // (nearly) open water
@@ -193,13 +208,13 @@ export default {
       s3 = r * (k * (1 - nu) * exy[e] + s3);
 
       // damage: move σ' towards the envelope (onto it with slowDamage = 0)
-      const dcrit = critical(s1, s2, s3, coh, mu, Nmax);
+      const dcrit = critical(s1, s2, s3, coh, mu, Nmax, keepP);
       if (dcrit > 0 && dcrit < 1) {
         // Δt / t_d (≤ 1 for safety; the sub-steps keep it well below)
         const w = slow ? Math.min(1, dt * Math.sqrt(E * shear) / size[e]) : 1;
         de += (1 - dcrit) * (1 - de) * w;
-        const keep = 1 - (1 - dcrit) * w;
-        s1 *= keep; s2 *= keep; s3 *= keep;
+        const keep = 1 - (1 - dcrit) * w, sN = 0.5 * (s1 + s2), back = keepP && lasts(sN, Nmax) ? (1 - keep) * sN : 0;
+        s1 = keep * s1 + back; s2 = keep * s2 + back; s3 *= keep;
       }
       // healing, slower in lower concentration
       if (de > 0) { de -= healStep * cf; if (de < 0) de = 0; }
@@ -223,18 +238,19 @@ export default {
     }
   },
 
-  cellDamage({ ne, dt, res, size, p, sxx, syy, sxy, keep, state: { d }, work: { conc }, ice: { q } }) {
-    const { mu } = p, scale = Math.sqrt(p.lref / res), coh = p.cref * scale, Nmax = p.Nref * scale;
+  cellDamage({ ne, dt, res, size, p, sxx, syy, sxy, keep, held, state: { d }, work: { conc }, ice: { q } }) {
+    const { mu } = p, keepP = !!p.keepPressure, scale = Math.sqrt(p.lref / res), coh = p.cref * scale, Nmax = p.Nref * scale;
     const healStep = dt / (p.heal * 86400), slow = !!p.slowDamage, shear = p.Y / (2 * (1 + p.nu) * PHYSICS.rhoIce);
     for (let e = 0; e < ne; e++) {
-      const cf = conc[e], dcrit = critical(sxx[e], syy[e], sxy[e], coh, mu, Nmax);
+      const cf = conc[e], dcrit = critical(sxx[e], syy[e], sxy[e], coh, mu, Nmax, keepP);
       let de = d[e];
-      keep[e] = 1;
+      keep[e] = 1; held[e] = 0;
       if (cf === 0) de = 0;
       else if (dcrit > 0 && dcrit < 1) {
         const w = slow ? Math.min(1, dt * Math.sqrt(q[e] * shear) / size[e]) : 1;
         de += (1 - dcrit) * (1 - de) * w;
         keep[e] = 1 - (1 - dcrit) * w;
+        if (keepP && lasts(0.5 * (sxx[e] + syy[e]), Nmax)) held[e] = 1 - keep[e];
       }
       if (de > 0) { de -= healStep * cf; if (de < 0) de = 0; }
       d[e] = de; q[e] = (1 - de) * cf;

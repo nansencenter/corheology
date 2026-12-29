@@ -13,9 +13,10 @@
 //     [wait for all threads]
 //
 // Where the stress is too high, the damage of a cell grows, and its stress falls by a factor, `keep`.
-// The stress of an edge falls by the mean factor of its two cells. A rheology without damage in the
-// cells (without `cellDamage`, see rheology/_template.js) skips the second and the third part; all its
-// memory belongs to the edges.
+// The stress of an edge falls by the mean factor of its two cells. Of the mean stress ½(σ11 + σ22), more may
+// be left: by `held`, again the mean of the two cells. A rheology without damage in the cells (without
+// `cellDamage`, see rheology/_template.js) skips the second and the third part; all its memory belongs to
+// the edges.
 //
 // Only nodes with ice take part. They are numbered 0, 1, … in the order of the model, along
 // a space-filling curve (mesh/order.js), and the edges in the order of their first cell. So a range
@@ -36,7 +37,7 @@
 //   state                the memory of the rheology that belongs to the edges
 //   sxx, syy, sxy        stress of the edges
 //   damage               the memory of the rheology that belongs to the cells; null if there is none
-//   ice, keep            per cell: see `ice` in rheology/_template.js, and the factor of above
+//   ice, keep, held      per cell: see `ice` in rheology/_template.js, and the two factors of above
 //   params, forcing, dx, res, dt (full step), nsub (number of sub-steps), rheologyId
 //   given                true if the velocities are given and stay as they are (for tests)
 //   ctl                  K > 1: barrier (substep.js)
@@ -53,7 +54,7 @@ export const each = (arrays, f) => Object.fromEntries(Object.entries(arrays).map
 // Run all sub-steps for thread `id`. rh: the rheology; work: this thread's scratch memory
 // for rh.prepare (kept between steps).
 export function runSubsteps(job, id, rh, work) {
-  const { K, op, us, vs, u, v, sxx, syy, sxy, damage, ice, keep, forcing, nsub } = job;
+  const { K, op, us, vs, u, v, sxx, syy, sxy, damage, ice, keep, held, forcing, nsub } = job;
   const m = u.length, n = op.volume.length, dt = job.dt / nsub, wait = () => { if (K > 1) barrier(job.ctl, K); };
   const from = Math.floor(m * id / K), to = Math.floor(m * (id + 1) / K), mine = a => a.subarray(from, to);
   const first = Math.floor(n * id / K), last = Math.floor(n * (id + 1) / K);
@@ -62,7 +63,7 @@ export function runSubsteps(job, id, rh, work) {
   // my cells, with the mean stress of their edges
   const mean = [F(m), F(m), F(m)], cells = damage && {
     ...all, ne: to - from, work, c: mine(job.c), h: mine(job.h), area: mine(job.area), size: mine(job.size),
-    state: each(damage, mine), ice: each(ice, mine), keep: mine(keep),
+    state: each(damage, mine), ice: each(ice, mine), keep: mine(keep), held: mine(held),
     sxx: mine(mean[0]), syy: mine(mean[1]), sxy: mine(mean[2]),
   };
   if (cells) {
@@ -109,7 +110,7 @@ export function runSubsteps(job, id, rh, work) {
       cellStress(op, sxx, syy, sxy, ...mean, from, to);
       rh.cellDamage(cells);
       wait();
-      relieve(op, keep, sxx, syy, sxy, first, last);
+      relieve(op, keep, held, sxx, syy, sxy, first, last);
       wait();
     }
     nodeForce(op, sxx, syy, sxy, fx, fy, from, to);
@@ -119,9 +120,11 @@ export function runSubsteps(job, id, rh, work) {
 }
 
 // What is left of the stress of the edges from ≤ e < to when the damage of their cells has grown
-function relieve({ pair }, keep, sxx, syy, sxy, from, to) {
+export function relieve({ pair }, keep, held, sxx, syy, sxy, from, to) {
   for (let e = from; e < to; e++) {
-    const f = 0.5 * (keep[pair[2 * e]] + keep[pair[2 * e + 1]]);
-    sxx[e] *= f; syy[e] *= f; sxy[e] *= f;
+    const i = pair[2 * e], j = pair[2 * e + 1], f = 0.5 * (keep[i] + keep[j]);
+    if (f === 1) continue;                            // all of it, as in most places
+    const back = 0.5 * (held[i] + held[j]) * 0.5 * (sxx[e] + syy[e]);
+    sxx[e] = f * sxx[e] + back; syy[e] = f * syy[e] + back; sxy[e] *= f;
   }
 }

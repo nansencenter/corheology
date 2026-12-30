@@ -67,6 +67,8 @@ import { next, prev } from '../mesh/flips.js';
 //   grad     g1 and g2 of above, 1/m
 //   volume   ice volume of its region, m³
 //   ends     the nodes a and b with their numbers in x, y (see `cells`)
+//   side     per half-edge of the mesh (mesh/flips.js), that is, per side of each triangle: the number of its edge.
+//            −1 if it has none, and in triangles that touch open water
 // and the edges around each node i, list[q] for start[i] ≤ q < start[i + 1]:
 //   bx, by   the force on the node is −Σ (bx σ11 + by σ12, bx σ12 + by σ22)
 //   weight   the edges up to own[i] (q < own[i]) belong to its cell: their weights in the mean
@@ -105,6 +107,7 @@ export function edgeOperator(x, y, { tri, twin }, no, water, h, cells = null, ma
 
   const F = n => make(Float64Array, n), I = n => make(Int32Array, n);
   const node = I(4 * n), pair = I(2 * n), grad = F(4 * n), volume = F(n), ends = new Int32Array(2 * n);
+  const side = new Int32Array(tri.length).fill(-1);
   const start = I(m + 1), own = I(m);
   for (let k = 0; k < n; k++) {
     const one = cell[2 * k], two = cell[2 * k + 1], e = sort[Math.min(one, two)]++, q = 4 * e;
@@ -117,6 +120,7 @@ export function edgeOperator(x, y, { tri, twin }, no, water, h, cells = null, ma
     grad[q + 2] = (y[a] - y[b]) / A2; grad[q + 3] = (x[b] - x[a]) / A2;
     volume[e] = A2 / 6 * (h[one] + h[two]) / 2;
     ends[2 * e] = a; ends[2 * e + 1] = b;
+    side[g] = e; if (d >= 0) side[t] = e;
     own[one]++; if (two !== one) own[two]++;
     for (let r = q; r < q + 4; r++) if (node[r] >= 0 && node[r] < m) start[node[r] + 1]++;
   }
@@ -143,7 +147,7 @@ export function edgeOperator(x, y, { tri, twin }, no, water, h, cells = null, ma
     for (let q = start[i]; q < own[i]; q++) all += weight[q];
     for (let q = start[i]; q < own[i]; q++) weight[q] /= all;
   }
-  return { node, pair, grad, volume, ends, start, own, list, bx, by, weight };
+  return { node, pair, grad, volume, ends, side, start, own, list, bx, by, weight };
 }
 
 // Strain rate of the edges from ≤ e < to, 1/s, from the velocities u, v of the nodes; into exx, eyy, exy,
@@ -198,6 +202,33 @@ export function cellStress({ start, own, list, weight }, sxx, syy, sxy, A, B, C,
 export function edgeMean({ pair }, a, out, from = 0, to = pair.length / 2) {
   for (let e = from, k = 0; e < to; e++, k++) out[k] = 0.5 * (a[pair[2 * e]] + a[pair[2 * e + 1]]);
   return out;
+}
+
+// Evens out the stress of broken ice. Neighbouring edges with different damage differ in stiffness. They deform
+// together, so the stiffer one takes more of the stress. The nodes hardly feel these differences, because most of
+// them cancel in the sum around a node. So nothing else takes them away, and the stress gets noisy.
+//
+// In each triangle, the stress of each edge moves towards the mean of the three. The weights are ice volume ×
+// damage d: whole ice takes no part, and the volume mean of the stress stays the same. An edge has two triangles; with
+// both, it goes `part` × d of the way. The new stress is a mean of old ones, so if they are all inside the
+// Mohr–Coulomb envelope, it is too: this does not break ice. The damage stays as it is.
+//   d        damage per edge, 0..1
+//   stress   its three parts, per edge: a list of arrays, which are changed
+export function evenOutStress({ volume, side }, d, stress, part) {
+  const n = volume.length, change = new Float64Array(n);
+  for (const s of stress) {
+    change.fill(0);
+    for (let t = 0; t < side.length; t += 3) {
+      let all = 0, sum = 0;
+      for (let q = t; q < t + 3; q++) {
+        const e = side[q];
+        if (e >= 0) { const w = volume[e] * d[e]; all += w; sum += w * s[e]; }
+      }
+      if (!(all > 0)) continue;
+      for (let q = t; q < t + 3; q++) { const e = side[q]; if (e >= 0) change[e] += 0.5 * part * d[e] * (sum / all - s[e]); }
+    }
+    for (let e = 0; e < n; e++) s[e] += change[e];
+  }
 }
 
 // The numbers i < n for which is(i) holds

@@ -42,11 +42,12 @@ test('in a uniform flow, every cell follows the rheology like a single piece of 
   // Far from the coast: a cell with other stress changes those around it a little, through the edges that they share.
   // Without the time scale of damage, which depends on the size of the cell
   const mid = 0.75 * L, mesh = box('closed', 2 * mid);
-  const whole = { ...bbm, cellDamage: undefined };           // damage at the edges too: the same in such a flow
   const flows = [['shear and closing', [-1e-7, 5e-7, 0, -5e-8]], ['opening, with rotation', [2e-8, -4e-7, 3e-7, 1e-8]], ['shear and closing, γ = 0', [-1e-7, 5e-7, 0, -5e-8], 0], ['shear and closing, γ = 35°', [-1e-7, 5e-7, 0, -5e-8], 35]];
-  for (const [name, [ux, uy, vx, vy], gamma = p.gamma, rheology] of [bbm, whole].flatMap(rheology => flows.map(([a, b, c]) => [a, b, c, rheology]))) {
+  // damage at the edges: the same in such a flow. The evening out brings the influence of the coast one edge further in per step
+  const runs = [...[{}, { damageAt: 'edges' }].flatMap(opts => flows.map(f => [opts, 1e-6, ...f])), [{ damageAt: 'edges', evenOut: 0.5 }, 1e-5, ...flows[0]]];
+  for (const [opts, most, name, [ux, uy, vx, vy], gamma = p.gamma] of runs) {
     const pp = { ...p, slowDamage: 0, gamma };
-    const m = createNodalModel(mesh, full(mesh), mesh.inside, rheology, { h, params: pp, flow: (x, y) => [ux * (x - mid) + uy * (y - mid), vx * (x - mid) + vy * (y - mid)] });
+    const m = createNodalModel(mesh, full(mesh), mesh.inside, bbm, { h, params: pp, ...opts, flow: (x, y) => [ux * (x - mid) + uy * (y - mid), vx * (x - mid) + vy * (y - mid)] });
     const F = v => Float64Array.of(v), one = bbm.createState(1, pp), out = [F(0), F(0), F(0)], work = {};
     let c = 1, thick = 1;
     for (let k = 0; k < 24; k++) {
@@ -68,8 +69,8 @@ test('in a uniform flow, every cell follows the rheology like a single piece of 
       for (const k of ['sxx', 'syy', 'sxy']) worst = Math.max(worst, Math.abs(rstate[k][i] - one[k][0]) / Math.hypot(one.sxx[0], one.syy[0], one.sxy[0]));
       worst = Math.max(worst, Math.abs(rstate.d[i] - one.d[0]));
     }
-    t.diagnostic(`${name}, damage ${rheology === bbm ? 'in the cells' : 'at the edges'}: ${one.d[0].toFixed(3)}, σ11 ${(one.sxx[0] / 1e3).toFixed(2)} kPa; ${n} cells, off by ${worst.toExponential(1)}`);
-    assert.ok(n > 60 && one.d[0] > 0.1 && worst < 1e-6, `${name}: ${worst}`);
+    t.diagnostic(`${name}, damage ${opts.damageAt ? 'at the edges' : 'in the cells'}${opts.evenOut ? ', stress evened out' : ''}: ${one.d[0].toFixed(3)}, σ11 ${(one.sxx[0] / 1e3).toFixed(2)} kPa; ${n} cells, off by ${worst.toExponential(1)}`);
+    assert.ok(n > 60 && one.d[0] > 0.1 && worst < most, `${name}: ${worst}`);
   }
 });
 

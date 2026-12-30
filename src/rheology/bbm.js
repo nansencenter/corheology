@@ -85,7 +85,8 @@
 // Nodal scheme (model/nodal.js). There the stress belongs to the edges between neighbouring
 // cells, and the damage to the cells. The equations are the same, but in two parts: the stress of an
 // edge changes with the mean of E and of Pmax of its two cells (edgeStress); the damage of a cell grows
-// where the mean stress of its edges is outside the envelope (cellDamage).
+// where the mean stress of its edges is outside the envelope (cellDamage). With the option damageAt = 'edges',
+// the damage belongs to the edges too, and each edge is computed like an element (stress).
 
 import { PHYSICS } from '../physics/momentum.js';
 

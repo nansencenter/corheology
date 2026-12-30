@@ -74,7 +74,7 @@ test('a failing thread stops the step with an error, not a hang', async () => {
 
 // --- nodal scheme: here the results do not depend on the number of threads at all ---
 
-const nodal = (rheology = bbm, m = mesh, i = ice) => createNodalModel(m, i, m.inside, rheology, { params: p, remesh: { minEdge: 0.6, maxEdge: 1.4 } });
+const nodal = (rheology = bbm, m = mesh, i = ice, opts) => createNodalModel(m, i, m.inside, rheology, { params: p, remesh: { minEdge: 0.6, maxEdge: 1.4 }, ...opts });
 async function pool(threads) { const q = await createPool(threads); pools.push(q); assert.ok(q, 'pool started'); return q; }
 // compact ice, 1 m thick, in a square with a coast on three sides, or on all: [mesh, ice]
 function square(L, right) {
@@ -92,7 +92,7 @@ test('nodal scheme: the same results to the last bit, whatever the number of thr
   const pools = { 1: null, 2: await pool(2), 3: await pool(3), 5: await pool(5) };
   const box = square(1000e3, 'open'), events = { inserted: 0, removed: 0, left: 0 };
   const widening = { ...p, gamma: 35 };
-  for (const [name, create, steps, wind, params = p] of [['Arctic', () => nodal(), 16, storm], ['Arctic, γ = 35°', () => nodal(), 6, storm, widening], ['box, open on the right', () => nodal(bbm, ...box), 60, () => ({ ...storm(0), windDir: 80 })]]) {
+  for (const [name, create, steps, wind, params = p] of [['Arctic', () => nodal(), 16, storm], ['Arctic, γ = 35°', () => nodal(), 6, storm, widening], ['Arctic, damage at the edges, stress evened out', () => nodal(bbm, mesh, ice, { damageAt: 'edges', evenOut: 0.5 }), 6, storm], ['box, open on the right', () => nodal(bbm, ...box), 60, () => ({ ...storm(0), windDir: 80 })]]) {
     const one = create(), several = [2, 3, 5].map(threads => ({ threads, m: create() })), changing = create();
     for (const { m, threads } of several) m.setPool(pools[threads]);
     for (let k = 0; k < steps; k++) {

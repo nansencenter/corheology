@@ -13,7 +13,8 @@
 // prepare() and stress() for the edges with ice, in short pieces: everything below that is said of a
 // triangle then holds for an edge. It has its own memory, and as c, h, area and size the means of its two
 // cells. The size of a cell is the mean distance to its neighbours. A rheology with damage should have it
-// in the cells: see edgeStress() and cellDamage(). Both schemes call substeps() with triangles or cells;
+// in the cells: see edgeStress() and cellDamage(). The option damageAt = 'edges' (model/nodal.js) does
+// without these two. Both schemes call substeps() with triangles or cells;
 // the altitude of a cell is the smallest one of the triangles around. createState() gets the number of all
 // nodes, and the state of a cell is the mean of its edges.
 //
@@ -102,8 +103,8 @@ export default {
   },
 
   // Optional, for the nodal scheme only: stress() in two parts, for a rheology with damage. With damage in
-  // the cells, fractures are narrower and the stress is calmer than with damage at each edge. An example
-  // is bbm.js.
+  // the cells, the stress is calmer and fractures depend less on the mesh than with damage at each edge.
+  // An example is bbm.js.
   //   ice          what edgeStress() must know about the ice, by names, one value per cell; true if
   //                cellDamage() changes it. prepare(), called for the cells, writes the first values
   //                into ctx.ice[name] (there is no ctx.ice in the element scheme)

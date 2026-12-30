@@ -4,8 +4,8 @@
 // Messages in (from main.js):
 //   { type: 'init', mesh, ice, scheme, rheologyId, params }   build a new model;
 //                      scheme: 'elements' (model/model.js) or 'nodes' (model/nodal.js)
-//   { type: 'settings', forcing, params, dt, stepsPerFrame, maxPile, remeshOn, remesh, threads }
-//                                                      update, also while running
+//   { type: 'settings', forcing, params, dt, stepsPerFrame, maxPile, remeshOn, remesh, threads,
+//                       damageAt, evenOut }            update, also while running
 //   { type: 'run' } / { type: 'stop' }
 //   { type: 'drawn' }   main has drawn the last snapshot; send the next when ready
 // Messages out:
@@ -41,11 +41,11 @@ function snapshot() {
     x: s.x.slice(), y: s.y.slice(), u: s.u.slice(), v: s.v.slice(),
     tri: s.tri.slice(), c: s.c.slice(), h: s.h.slice(),
     ...model.fields(),                       // div, shear, sN, tau (and d): see model.js;
-                                             // nodal scheme: also the cells, see nodal.js
+                                             // nodal scheme: also the cells and edges, see nodal.js
   };
   waitingForDraw = true; pending = false;
-  postMessage({ type: 'snapshot', state, stats: model.stats(), running },
-    Object.values(state).map(a => a.buffer));
+  const buffers = arrays => Object.values(arrays).flatMap(a => a.buffer ?? buffers(a));
+  postMessage({ type: 'snapshot', state, stats: model.stats(), running }, buffers(state));
 }
 
 function loop() {

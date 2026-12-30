@@ -1,6 +1,6 @@
 // Draws the Arctic map: SIC background, land, model domain, boundaries,
 // graticule, and the running model (ice fields on the moving mesh or, in the nodal
-// scheme, on the Voronoi cells of the nodes; drift arrows).
+// scheme, on the Voronoi cells of the nodes or the edges between them; drift arrows).
 // Everything is drawn in model coordinates (LAEA x, y in metres) through one
 // view transform, so later layers (mesh, ice fields) can reuse `view`.
 // The view can be zoomed (wheel, pinch) and panned (drag); double-click resets.
@@ -35,7 +35,8 @@ export function createMap(canvas) {
   }
 
   // live model state: { x, y, u, v, tri, c, h }, with the cells of the nodes
-  // (cellStart, cellX, cellY, cellSide: model/nodal.js) if c and h are per node
+  // (cellStart, cellX, cellY, cellSide: model/nodal.js) if c and h are per node, and
+  // `edges` if damage, stress and deformation belong to the edges between the nodes
   function setModel(state) { model = state; draw(); }
 
   const R_FIT = -fromLatLon(62, 0)[1];     // whole view: a little beyond 65N
@@ -63,6 +64,10 @@ export function createMap(canvas) {
     (x[a] < vis.x0 && x[b] < vis.x0 && x[c] < vis.x0) || (x[a] > vis.x1 && x[b] > vis.x1 && x[c] > vis.x1) ||
     (y[a] < vis.y0 && y[b] < vis.y0 && y[c] < vis.y0) || (y[a] > vis.y1 && y[b] > vis.y1 && y[c] > vis.y1);
 
+  function edgeOffscreen({ x, y, edges: { node } }, e) {
+    const a = node[4 * e], b = node[4 * e + 1], c = node[4 * e + 2], d = node[4 * e + 3];
+    return offscreen(x, y, a, b, c) && (d < 0 || offscreen(x, y, a, b, d));
+  }
   function cellOffscreen({ cellStart, cellX, cellY }, i) {
     let beyond = 15;                             // edges of the screen that all corners are beyond
     for (let k = cellStart[i]; k < cellStart[i + 1]; k++)
@@ -103,25 +108,65 @@ export function createMap(canvas) {
       ctx.fill('evenodd');
     }
     if (model && FIELDS[layers.field]) drawField(FIELDS[layers.field]);
-    if (mesh && layers.mesh) drawMesh(model ?? mesh);
+    if (mesh && layers.mesh) { if (onEdges(FIELDS[layers.field])) drawEdges(); else drawMesh(model ?? mesh); }
     if (layers.boundary) (mesh ? drawMeshBoundary() : drawBoundary());
     if (model && layers.arrows) drawArrows();
     if (model && FIELDS[layers.field]) drawColorbar(FIELDS[layers.field], width, height);
   }
 
-  // fill triangles (or cells) by value; they are grouped into colour bins (fast)
+  // does field F belong to the edges between the nodes?
+  const onEdges = F => !!model?.edges?.[F?.of];
+
+  // ice by value; open water shows the ocean
   function drawField(F) {
-    const { x, y, tri, cellStart, cellX, cellY } = model;
-    const ne = model.c.length, NB = 48;
-    const bins = Array.from({ length: NB }, () => []);
-    for (let e = 0; e < ne; e++) {
-      if (!(model.c[e] > 0)) continue;           // open water: show the ocean
-      if (cellStart ? cellOffscreen(model, e) : offscreen(x, y, tri[3 * e], tri[3 * e + 1], tri[3 * e + 2])) continue;
-      const t = (F.value(model, e) - F.min) / (F.max - F.min);
+    const { x, y, tri, c, cellStart, cellX, cellY, edges } = model;
+    if (!cellStart) {
+      fill(F, model, c.length, e => c[e] > 0 && !offscreen(x, y, tri[3 * e], tri[3 * e + 1], tri[3 * e + 2]), e => {
+        const a = tri[3 * e], b = tri[3 * e + 1], c = tri[3 * e + 2];
+        ctx.moveTo(sx(x[a]), sy(y[a])); ctx.lineTo(sx(x[b]), sy(y[b]));
+        ctx.lineTo(sx(x[c]), sy(y[c]));
+      });
+      return;
+    }
+    // where the field belongs to the edges, a cell is drawn, below them, only at the ice edge:
+    // its edges do not reach into triangles that touch open water
+    const some = onEdges(F) ? new Uint8Array(c.length) : null;
+    if (some) for (let q = 0; q < tri.length; q += 3) {
+      if (!(c[tri[q]] > 0 && c[tri[q + 1]] > 0 && c[tri[q + 2]] > 0)) some[tri[q]] = some[tri[q + 1]] = some[tri[q + 2]] = 1;
+    }
+    fill(F, model, c.length, i => c[i] > 0 && (!some || some[i]) && !cellOffscreen(model, i), i => {
+      const q0 = cellStart[i];
+      ctx.moveTo(sx(cellX[q0]), sy(cellY[q0]));
+      for (let q = q0 + 1; q < cellStart[i + 1]; q++) ctx.lineTo(sx(cellX[q]), sy(cellY[q]));
+    });
+    if (some) fill(F, edges, edges.node.length / 4, e => !edgeOffscreen(model, e), e => {
+      const [a, b, left, right] = edgeCorners(e);
+      ctx.moveTo(a[0], a[1]);
+      if (right) ctx.lineTo(right[0], right[1]);
+      ctx.lineTo(b[0], b[1]); ctx.lineTo(left[0], left[1]);
+    });
+  }
+
+  // Edge e stands for a diamond between its two nodes, up to the middles of the triangles beside it (the third part
+  // of each, see numerics/edges.js). Its corners on the screen: the nodes, and the middles on the left and on the
+  // right; the last is null where only one triangle is in the ice
+  function edgeCorners(e) {
+    const { x, y, edges: { node } } = model, [a, b, c, d] = node.subarray(4 * e, 4 * e + 4);
+    const middle = k => [sx((x[a] + x[b] + x[k]) / 3), sy((y[a] + y[b] + y[k]) / 3)];
+    return [[sx(x[a]), sy(y[a])], [sx(x[b]), sy(y[b])], middle(c), d < 0 ? null : middle(d)];
+  }
+
+  // Fill the shapes e < n that are visible(e) by the value of F in m; they are grouped into
+  // colour bins (fast). trace(e) adds the shape to the path
+  function fill(F, m, n, visible, trace) {
+    const NB = 48, bins = Array.from({ length: NB }, () => []);
+    for (let e = 0; e < n; e++) {
+      if (!visible(e)) continue;
+      const t = (F.value(m, e) - F.min) / (F.max - F.min);
       bins[Math.max(0, Math.min(NB - 1, Math.floor(t * NB)))].push(e);
     }
     // Chrome slows down sharply on paths with many sub-paths, so each bin is
-    // filled in chunks of CHUNK triangles (about 30x faster at 10 km).
+    // filled in chunks of CHUNK shapes (about 30x faster at 10 km).
     const CHUNK = 200;
     ctx.lineWidth = 0.5;
     bins.forEach((list, b) => {
@@ -130,19 +175,7 @@ export function createMap(canvas) {
       for (let k0 = 0; k0 < list.length; k0 += CHUNK) {
         const k1 = Math.min(list.length, k0 + CHUNK);
         ctx.beginPath();
-        for (let k = k0; k < k1; k++) {
-          const e = list[k];
-          if (cellStart) {
-            const q0 = cellStart[e];
-            ctx.moveTo(sx(cellX[q0]), sy(cellY[q0]));
-            for (let q = q0 + 1; q < cellStart[e + 1]; q++) ctx.lineTo(sx(cellX[q]), sy(cellY[q]));
-          } else {
-            const a = tri[3 * e], b2 = tri[3 * e + 1], c = tri[3 * e + 2];
-            ctx.moveTo(sx(x[a]), sy(y[a])); ctx.lineTo(sx(x[b2]), sy(y[b2]));
-            ctx.lineTo(sx(x[c]), sy(y[c]));
-          }
-          ctx.closePath();
-        }
+        for (let k = k0; k < k1; k++) { trace(list[k]); ctx.closePath(); }
         ctx.fill();
         ctx.stroke();                            // stroke hides hairline seams
       }
@@ -224,6 +257,23 @@ export function createMap(canvas) {
         if ((x[a] < vis.x0 && x[b] < vis.x0) || (x[a] > vis.x1 && x[b] > vis.x1) ||
           (y[a] < vis.y0 && y[b] < vis.y0) || (y[a] > vis.y1 && y[b] > vis.y1)) continue;
         ctx.moveTo(sx(x[E[k]]), sy(y[E[k]])); ctx.lineTo(sx(x[E[k + 1]]), sy(y[E[k + 1]]));
+      }
+      ctx.stroke();
+    }
+  }
+
+  // outlines of the edges' diamonds: in each triangle a line from each corner to the middle; in chunks, as
+  // above. On small scales they are so dense that they would hide the colours: thinner lines there
+  function drawEdges() {
+    const n = model.edges.node.length / 4, CHUNK = 700;
+    ctx.strokeStyle = C.mesh; ctx.lineWidth = Math.min(0.6, 0.04 * mesh.h * view.scale);
+    for (let e0 = 0; e0 < n; e0 += CHUNK) {
+      ctx.beginPath();
+      for (let e = e0; e < Math.min(n, e0 + CHUNK); e++) {
+        if (edgeOffscreen(model, e)) continue;
+        const [a, b, left, right] = edgeCorners(e);
+        ctx.moveTo(a[0], a[1]); ctx.lineTo(left[0], left[1]);
+        if (right) { ctx.moveTo(b[0], b[1]); ctx.lineTo(right[0], right[1]); }
       }
       ctx.stroke();
     }
@@ -427,7 +477,8 @@ const nodeMean = (m, e, f) => {
   const t = m.tri;
   return (f(t[3 * e]) + f(t[3 * e + 1]) + f(t[3 * e + 2])) / 3;
 };
-// Fields drawn on triangles or, in the nodal scheme, on the cells of the nodes.
+// Fields drawn on triangles or, in the nodal scheme, on the cells of the nodes. Those with
+// `of`, the name of their values, are drawn on the edges between the nodes if they belong to them.
 // Notation (as in the whole model):
 //   c  concentration, 0..1
 //   h  effective thickness = ice volume per unit area, m
@@ -439,16 +490,16 @@ export const FIELDS = {
     value: (m, e) => m.c[e] },
   speed: { label: 'Drift speed, m/s', min: 0, max: 0.3, ticks: [0, 0.1, 0.2, 0.3], cmap: HOT,
     value: (m, e) => nodeMean(m, e, i => Math.hypot(m.u[i], m.v[i])) },
-  // strain rates and stress, per element or cell (model.fields()); ε̇12 = ½(∂u/∂y + ∂v/∂x)
-  divergence: { label: 'Divergence rate, 1/day', min: -0.1, max: 0.1, ticks: [-0.1, 0, 0.1], cmap: DIV,
+  // strain rates and stress, per element, cell or edge (model.fields()); ε̇12 = ½(∂u/∂y + ∂v/∂x)
+  divergence: { of: 'div', label: 'Divergence rate, 1/day', min: -0.1, max: 0.1, ticks: [-0.1, 0, 0.1], cmap: DIV,
     value: (m, e) => (m.div ? m.div[e] * 86400 : 0) },
-  shear: { label: 'Shear strain rate, 1/day', min: 0, max: 0.2, ticks: [0, 0.1, 0.2], cmap: HOT,
+  shear: { of: 'shear', label: 'Shear strain rate, 1/day', min: 0, max: 0.2, ticks: [0, 0.1, 0.2], cmap: HOT,
     value: (m, e) => (m.shear ? m.shear[e] * 86400 : 0) },
-  normal: { label: 'Normal stress σN, kPa (< 0: compression)', min: -100, max: 100, ticks: [-100, 0, 100], cmap: DIV,
+  normal: { of: 'sN', label: 'Normal stress σN, kPa (< 0: compression)', min: -100, max: 100, ticks: [-100, 0, 100], cmap: DIV,
     value: (m, e) => (m.sN ? m.sN[e] / 1e3 : 0) },
-  damage: { label: 'Damage', min: 0, max: 1, ticks: [0, 0.5, 1], cmap: HOT,
+  damage: { of: 'd', label: 'Damage', min: 0, max: 1, ticks: [0, 0.5, 1], cmap: HOT,
     value: (m, e) => (m.d ? m.d[e] : 0) },
-  shearStress: { label: 'Shear stress τ, kPa', min: 0, max: 100, ticks: [0, 50, 100], cmap: HOT,
+  shearStress: { of: 'tau', label: 'Shear stress τ, kPa', min: 0, max: 100, ticks: [0, 50, 100], cmap: HOT,
     value: (m, e) => (m.tau ? m.tau[e] / 1e3 : 0) },
 };
 

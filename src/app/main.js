@@ -200,6 +200,7 @@ function sendSettings() {
       Ca: num('ca') * 1e-3, Cw: num('cw') * 1e-3, turn: num('turn') },
     params: paramValues(rheology, rheologyValues),
     dt: num('dt'), stepsPerFrame: num('steps-per-frame'), maxPile: num('max-pile'),
+    damageAt: $('damage-at').value, evenOut: num('even-out'),
     threads: num('threads'),
     remeshOn: $('remesh-on').checked,
     remesh: { minEdge: num('remesh-min') / 100, maxEdge: num('remesh-max') / 100,
@@ -257,7 +258,7 @@ $('setup').addEventListener('change', () => {
 });
 for (const id of ['resolution', 'seed']) $(id).addEventListener('change', rebuildMesh);
 for (const id of ['h-min', 'sic-full']) $(id).addEventListener('change', restart);
-for (const id of ['wind-speed', 'wind-dir', 'ca', 'cw', 'turn', 'dt', 'steps-per-frame', 'max-pile', 'threads',
+for (const id of ['wind-speed', 'wind-dir', 'ca', 'cw', 'turn', 'dt', 'steps-per-frame', 'max-pile', 'damage-at', 'even-out', 'threads',
   'remesh-on', 'remesh-min', 'remesh-max', 'remesh-angle', 'remesh-every'])
   $(id).addEventListener('change', sendSettings);
 

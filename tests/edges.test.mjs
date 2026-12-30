@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { generateMesh, OPEN } from '../src/mesh/generate.js';
 import { createOutline } from '../src/mesh/outline.js';
 import { triangulate } from '../src/mesh/voronoi.js';
-import { edgeOperator, edgeStrainRate, nodeForce, cellMean, cellStress, edgeMean, edgeAt, cellSizes, which } from '../src/numerics/edges.js';
+import { edgeOperator, edgeStrainRate, nodeForce, cellMean, cellStress, edgeMean, edgeAt, evenOutStress, cellSizes, which } from '../src/numerics/edges.js';
 
 // a square, open on the right, with a cape on the left
 const L = 800e3, domain = { rings: [{
@@ -248,6 +248,56 @@ test('an edge is found again by its two nodes, from both sides', () => {
   assert.equal(places.size, nb.list.length / 2, 'one place for each edge');
   const far = Array.from(nb.start.keys()).find(i => i > 0 && !nb.list.subarray(nb.start[0], nb.start[1]).includes(i));
   for (const [i, j] of [[0, far], [far, 0], [-1, 0], [0, -1], [-1, -1]]) assert.equal(edgeAt(nb, i, j), -1);
+});
+
+test('each side of a triangle in the ice has the number of its edge; triangles that touch open water have none', () => {
+  const s = nodes(20e3), { x, y, no, mesh } = s, { tri } = mesh, water = openWater(s), op = edgeOperator(x, y, mesh, no, water, zeros(x.length).fill(1));
+  const sides = new Uint8Array(op.volume.length);
+  let wet = 0, left = 0;
+  op.side.forEach((e, q) => {
+    const t = q - q % 3, a = tri[q], b = tri[t + (q + 1) % 3];
+    if (tri.subarray(t, t + 3).some(i => water[i])) { wet++; assert.equal(e, -1); return; }
+    if (e < 0) { left++; assert.ok(a < no && b < no, 'only edges on the coast are left out'); return; }
+    sides[e]++;
+    assert.deepEqual([...op.ends.subarray(2 * e, 2 * e + 2)].sort(), [a, b].sort());
+  });
+  assert.ok(op.side.length === tri.length && wet > 1000 && left < 0.02 * tri.length);
+  sides.forEach((n, e) => assert.equal(n, op.node[4 * e + 3] < 0 ? 1 : 2, `edge ${e}`));
+});
+
+test('evening out the stress of broken ice: a square of two triangles, by hand', () => {
+  // sides of 1 m, the diagonal is the edge between nodes 0 and 2. Volumes: 1/3 m³ for the diagonal, 1/6 for each side
+  const tri = Uint32Array.of(0, 1, 2, 0, 2, 3), twin = Int32Array.of(-1, -1, 3, 2, -1, -1), op = edgeOperator([0, 1, 1, 0], [0, 0, 1, 1], { tri, twin }, 0, new Uint8Array(4), zeros(4).fill(1));
+  const diagonal = Array.from(op.volume).findIndex(v => v > 0.3), all = f => Float64Array.from({ length: 5 }, (_, e) => f(e === diagonal));
+  // damage of the diagonal, new stress of the diagonal (6 before) and of the sides (0 before, damage 1); half of the way
+  for (const [d, inner, outer] of [[1, 4.5, 0.75], [0.5, 5, 0.5], [0, 6, 0]]) {
+    const stress = [all(q => (q ? 6 : 0)), all(q => (q ? -6 : 0))];
+    evenOutStress(op, all(q => (q ? d : 1)), stress, 0.5);
+    stress.forEach((a, k) => a.forEach((v, e) => assert.ok(Math.abs(v - (k ? -1 : 1) * (e === diagonal ? inner : outer)) < 1e-14, `damage ${d}, edge ${e}: ${v}`)));
+  }
+});
+
+test('evening out the stress of broken ice: whole ice keeps its stress, no stress is lost, and none leaves the Mohr–Coulomb envelope', () => {
+  const s = nodes(20e3), n = s.x.length, rand = random(7), op = edgeOperator(s.x, s.y, s.mesh, s.no, openWater(s), zeros(n).map(() => 2 + rand())), m = op.volume.length;
+  const d = zeros(m).map(() => Math.max(0, rand())), S = three(m), room = e => 1 - 0.7 * (S[0][e] + S[1][e]) / 2 - Math.hypot((S[0][e] - S[1][e]) / 2, S[2][e]);
+  for (let e = 0; e < m; e++) {                            // anywhere inside, most of it close to the envelope
+    const sN = 1.2 - 3 * Math.abs(rand()), tau = (1 - 0.7 * sN) * Math.abs(rand()) ** 0.1, a = Math.PI * rand();
+    S[0][e] = sN + tau * Math.cos(a); S[1][e] = sN - tau * Math.cos(a); S[2][e] = tau * Math.sin(a);
+  }
+  const before = S.map(a => a.slice()), total = a => a.reduce((q, v, e) => q + v * op.volume[e], 0), broken = d.map(q => (q > 0.5 ? 1 : 0));
+  // how much the edges of a triangle differ, only between broken ones
+  const rough = a => { let sum = 0, k = 0; for (let q = 0; q < op.side.length; q++) { const e = op.side[q], f = op.side[q - q % 3 + (q + 1) % 3]; if (e >= 0 && f >= 0 && broken[e] && broken[f]) { sum += (a[e] - a[f]) ** 2; k++; } } return Math.sqrt(sum / k); };
+  for (let k = 0; k < 6; k++) evenOutStress(op, d, S, 0.4);
+  S.forEach((a, k) => {
+    assert.ok(Math.abs(total(a) - total(before[k])) < 1e-12 * op.volume.reduce((p, v) => p + v), 'the volume mean stays');
+    assert.ok(rough(a) < 0.6 * rough(before[k]), `the differences fall from ${rough(before[k])} to ${rough(a)}`);
+    a.forEach((v, e) => assert.ok(d[e] > 0 || v === before[k][e], `whole ice at edge ${e}`));
+  });
+  assert.ok(d.filter(q => q === 0).length > 0.4 * m && d.every((_, e) => room(e) > -1e-12), 'inside the envelope');
+  // stress that is the same everywhere stays
+  const even = [zeros(m).fill(-3)];
+  evenOutStress(op, d, even, 0.9);
+  assert.ok(even[0].every(v => Math.abs(v + 3) < 1e-14));
 });
 
 test('sizes of a cell: mean distance to its neighbours, smallest altitude of its triangles', () => {

@@ -59,7 +59,18 @@
         <option value="nodes">Nodes (Voronoi cells), experimental</option>
       </select>
       <p class="hint" data-scheme="elements">Lagrangian P1 finite elements: velocities on nodes, ice and stress on triangles; nodes move with the ice. Water drag and Coriolis are implicit.</p>
-      <p class="hint" data-scheme="nodes" hidden>Ice is stored on the nodes, which move with it. Each node carries the ice of its Voronoi cell, the area closer to it than to any other node; the map shows these cells. Stress belongs to the edges between neighbouring nodes: it follows from the motion of the two triangles beside the edge. Damage belongs to the cells. Nodes on the coast and on the open boundary hold no ice, so a strip of open water, half a cell wide, stays along them. Water drag and Coriolis are implicit.</p>
+      <p class="hint" data-scheme="nodes" hidden>Ice is stored on the nodes, which move with it. Each node carries the ice of its Voronoi cell, the area closer to it than to any other node; the map shows these cells. Stress belongs to the edges between neighbouring nodes: it follows from the motion of the two triangles beside the edge. Nodes on the coast and on the open boundary hold no ice, so a strip of open water, half a cell wide, stays along them. Water drag and Coriolis are implicit.</p>
+      <div data-scheme="nodes" hidden>
+        <label for="damage-at">Damage belongs to</label>
+        <select id="damage-at">
+          <option value="cells" selected>Cells</option>
+          <option value="edges">Edges, like the stress</option>
+        </select>
+        <p class="hint">With damage at the edges, each edge breaks on its own. Damage, stress and deformation are then drawn per edge, as a diamond between its two nodes, and fractures are narrower on the map. But the stress is noisier, and where fractures form depends more on the mesh, though less than in the element scheme.</p>
+        <label for="even-out">Broken ice evens out its stress within, h (0: never)</label>
+        <input id="even-out" type="number" value="0" min="0" max="24" step="0.25">
+        <p class="hint">Neighbouring edges with different damage take up different stress, which makes the stress noisy. With this time above 0, the stress of broken ice moves towards the mean of the edges around it. Damage is not smoothed, and whole ice does not take part. With 0.5 h, the noise falls to a half, with damage at the edges to a third; the ice drifts about 1 % slower.</p>
+      </div>
       <label for="dt">Time step, s</label>
       <input id="dt" type="number" value="900" min="10" max="7200" step="10">
       <label for="steps-per-frame">Time steps per screen update</label>

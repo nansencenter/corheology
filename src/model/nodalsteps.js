@@ -15,8 +15,9 @@
 // Where the stress is too high, the damage of a cell grows, and its stress falls by a factor, `keep`.
 // The stress of an edge falls by the mean factor of its two cells. Then `held`, a mean stress in Pa (negative: pressure),
 // is added, again the mean of the two cells: the pressure that breaking ice keeps or gains.
-// A rheology without damage in the cells (without `cellDamage`, see rheology/_template.js) skips the second
-// and the third part; all its memory belongs to the edges.
+// Without damage in the cells, the second and the third part are left out, and all the memory of the
+// rheology belongs to the edges: for a rheology without `cellDamage` (see rheology/_template.js), and with
+// the option damageAt = 'edges' (nodal.js).
 //
 // Only nodes with ice take part. They are numbered 0, 1, … in the order of the model, along
 // a space-filling curve (mesh/order.js), and the edges in the order of their first cell. So a range

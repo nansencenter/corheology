@@ -140,7 +140,18 @@ on a static host.
   breaks in nearly the same places on different nodes. But the fractures are
   wider, partly because a cell covers twice the area of a triangle: on the
   Arctic at 10 km, the bands of damage are about 30 km wide, against 20 km in
-  the element scheme.
+  the element scheme. Two settings in the Numerics tab change this; both are off
+  by default. With the damage at the edges too, each edge breaks on its own, and
+  the map shows the edges: the bands of damage are about a quarter narrower, and
+  a step takes 15% less time. But where fractures form depends more on the mesh,
+  though still less than in the element scheme. And broken ice can even out its
+  stress. Neighbouring edges with different damage differ in stiffness, but they
+  deform together. So the stiffer one takes more of the stress, which makes maps
+  of the stress noisy. With this setting, the stress of broken ice moves towards
+  the mean of the edges around it within a given time. With half an hour, the
+  noise at 10 km falls to a half, and with damage at the edges to a third. The
+  damage is not smoothed, and the zones that slide stay as narrow; the ice
+  drifts about 1% slower.
 - **Threads.** The sub-steps (strain rate, stress, forces, velocities) can
   be shared between threads, each taking a compact patch of the mesh; set the
   number in the Numerics tab (default 2). At 10 km, BBM runs 1.9× faster on

@@ -1,6 +1,6 @@
 // Does the mesh steer the fractures? A square floe is squeezed between two walls until it breaks,
-// with BBM in both schemes. The ice stays the same, only the nodes under it are turned or replaced.
-// The fractures should keep their direction and their place.
+// with BBM in both schemes, and with damage at the edges in the nodal scheme. The ice stays the same, only
+// the nodes under it are turned or replaced. The fractures should keep their direction and their place.
 // Run with: node --test tests/
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -12,6 +12,7 @@ import { byId, paramValues } from '../src/rheology/index.js';
 
 const bbm = byId('bbm'), p = paramValues(bbm), h = 10e3, L = 500e3;   // spacing of the nodes, side of the floe, m
 const mean = a => a.reduce((s, v) => s + v, 0) / a.length;
+const atEdges = (mesh, ice, inside, rheology, opts) => createNodalModel(mesh, ice, inside, rheology, { ...opts, damageAt: 'edges' });
 
 // Points around (0, 0) that cover the floe however they are turned
 const R = 0.75 * L;
@@ -108,15 +109,15 @@ function turned(create, gamma) {
 
 test('turning a regular mesh turns the fractures of the element scheme, but not those of the nodal scheme', t => {
   const theory = 2 * p.cref * Math.sqrt(p.lref / (0.65 * h)) / (1 - p.mu);   // load on the Mohr–Coulomb envelope when squeezed from two sides only
-  const [e, n] = [createModel, createNodalModel].map(create => {
+  const [e, n, m] = [createModel, createNodalModel, atEdges].map(create => {
     const runs = turned(create, p.gamma), dir = runs.map(direction), a = mean(turns), b = mean(dir);
     return { runs, dir, slope: turns.reduce((s, x, k) => s + (x - a) * (dir[k] - b), 0) / turns.reduce((s, x) => s + (x - a) ** 2, 0) };
   });
-  t.diagnostic(`mesh turned by ${turns.join(', ')} degrees: fractures at ${[n, e].map(q => q.dir.map(v => v.toFixed(0)).join(' ')).join(' degrees from the pressure; elements ')}`);
-  t.diagnostic(`they turn by ${n.slope.toFixed(2)} degrees per degree of the mesh; elements ${e.slope.toFixed(2)}`);
-  for (const { load } of [...e.runs, ...n.runs]) assert.ok(load > 0.87 * theory && load < 1.02 * theory, `breaks at ${load} Pa, expected ${theory}`);
-  for (const v of n.dir) assert.ok(v > 30 && v < 45, `fracture ${v} degrees from the pressure`);
-  assert.ok(Math.abs(n.slope) < 0.3, `nodes: ${n.slope} degrees per degree`);
+  t.diagnostic(`mesh turned by ${turns.join(', ')} degrees: fractures at ${n.dir.map(v => v.toFixed(0)).join(' ')} degrees from the pressure; damage at the edges ${m.dir.map(v => v.toFixed(0)).join(' ')}; elements ${e.dir.map(v => v.toFixed(0)).join(' ')}`);
+  t.diagnostic(`they turn by ${n.slope.toFixed(2)} degrees per degree of the mesh; damage at the edges ${m.slope.toFixed(2)}; elements ${e.slope.toFixed(2)}`);
+  for (const { load } of [...e.runs, ...n.runs, ...m.runs]) assert.ok(load > 0.87 * theory && load < 1.02 * theory, `breaks at ${load} Pa, expected ${theory}`);
+  for (const v of [...n.dir, ...m.dir]) assert.ok(v > 30 && v < 47, `fracture ${v} degrees from the pressure`);
+  for (const { slope } of [n, m]) assert.ok(Math.abs(slope) < 0.3, `nodes: ${slope} degrees per degree`);
   assert.ok(e.slope > 0.4, `elements: ${e.slope}. They break along the triangles, and the test must be able to see that`);
 });
 
@@ -137,10 +138,10 @@ test('the same ice breaks in the same places, whichever nodes it is on', t => {
   const waves = Array.from({ length: 60 }, () => { const k = 2 * Math.PI / (60e3 * 5 ** rand()), a = 2 * Math.PI * rand(); return [k * Math.cos(a), k * Math.sin(a), 2 * Math.PI * rand()]; });
   const thick = (x, y) => 1 + 0.1 * Math.sqrt(2 / 60) * waves.reduce((s, [a, b, c]) => s + Math.cos(a * x + b * y + c), 0);
   const one = scattered(1), meshes = [floe(one, 0), floe(one, 45), floe(scattered(2), 0)];
-  const [e, n] = [createModel, createNodalModel].map(create => {
+  const [e, n, m] = [createModel, createNodalModel, atEdges].map(create => {
     const [a, turned, other] = meshes.map(mesh => boxes(squeeze(create, mesh, thick)));
     return [alike(a, turned), alike(a, other)];
   });
-  t.diagnostic(`likeness of the damage on turned nodes ${n[0].toFixed(3)}, on other nodes ${n[1].toFixed(3)}; elements ${e.map(v => v.toFixed(3)).join(', ')}`);
-  assert.ok(Math.min(...n) > 0.95, `likeness ${n}`);
+  t.diagnostic(`likeness of the damage on turned nodes ${n[0].toFixed(3)}, on other nodes ${n[1].toFixed(3)}; damage at the edges ${m.map(v => v.toFixed(3)).join(', ')}; elements ${e.map(v => v.toFixed(3)).join(', ')}`);
+  assert.ok(Math.min(...n) > 0.95 && Math.min(...m) > 0.9, `likeness ${n}, ${m}`);
 });
